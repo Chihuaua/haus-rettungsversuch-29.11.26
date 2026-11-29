@@ -1,0 +1,3215 @@
+diff --git a/src/game/audio.ts b/src/game/audio.ts
+index cd11d8d..30deca6 100644
+--- a/src/game/audio.ts
++++ b/src/game/audio.ts
+@@ -1,4 +1,5 @@
+ type Wave = "sine" | "square" | "triangle" | "sawtooth";
++export type WerkzeugArt = "hammer" | "saege" | "kettensaege" | "schweiss" | "akku" | "pressluft" | "schrauber" | "hochdruck" | "pinsel" | "massband" | "bohrer" | "kleber" | "plane";
+ 
+ interface ToneOpts {
+   f: number;
+@@ -233,6 +234,53 @@ export class Sfx {
+     this.noise(0.16, 0.12, 260, 0.9);
+   }
+ 
++  /** Einzug: neun unterschiedliche Werkzeuge; alles synthetisch und ohne externe Dateien. */
++  werkzeug(art: WerkzeugArt) {
++    if (art === "hammer") {
++      this.tone({ f: 340, f2: 85, dur: .16, type: "sine", gain: .20, attack: .002 });
++      this.noise(.12, .20, 1100, 1.3); this.tone({ f: 920, f2: 520, dur: .075, type: "triangle", gain: .065, delay: .015 });
++    } else if (art === "saege") {
++      this.noise(.34, .13, 1800, 2.4); this.noise(.25, .10, 3200, 2.1, .12);
++      this.tone({ f: 370, f2: 230, dur: .31, type: "sawtooth", gain: .045, attack: .025 });
++    } else if (art === "kettensaege") {
++      this.tone({ f: 72, f2: 125, dur: .24, type: "sawtooth", gain: .07, attack: .02 });
++      this.noise(.18, .09, 1400, 1.8); this.noise(.12, .065, 2600, 2.2, .14);
++    } else if (art === "schweiss") {
++      this.noise(.13, .07, 3900, 1.5); this.tone({ f: 1400, f2: 900, dur: .07, type: "triangle", gain: .04, delay: .04 });
++      this.noise(.08, .065, 5200, 1.8, .12);
++    } else if (art === "akku" || art === "bohrer") {
++      this.tone({ f: art === "akku" ? 190 : 260, f2: 420, dur: .22, type: "sawtooth", gain: .07, attack: .02 });
++      this.noise(.17, .12, 2600, 1.6); this.tone({ f: 740, f2: 280, dur: .08, type: "triangle", gain: .075, delay: .15 });
++    } else if (art === "pressluft") {
++      for (let i = 0; i < 5; i++) {
++        this.tone({ f: 83, f2: 39, dur: .08, type: "sine", gain: .17, delay: i * .06, attack: .002 });
++        this.noise(.065, .12, 410, .8, i * .06);
++      }
++      this.noise(.13, .055, 3800, .7, .32);
++    } else if (art === "hochdruck") {
++      // Druckluft-Schlagschrauber wie im Pitstop: schnelles Rattern, dann Druckablass.
++      this.noise(.11, .10, 1700, .6); this.tone({ f: 440, f2: 1600, dur: .18, type: "sawtooth", gain: .075, attack: .006 });
++      for (let i = 0; i < 7; i++) {
++        this.noise(.055, .10, 3500, 2.1, i * .045);
++        this.tone({ f: 1600 + i * 95, f2: 420, dur: .055, type: "square", gain: .055, delay: i * .045, attack: .002 });
++      }
++      this.noise(.20, .11, 6500, .6, .32);
++      this.tone({ f: 500, f2: 110, dur: .18, type: "triangle", gain: .075, delay: .32 });
++    } else if (art === "schrauber") {
++      this.tone({ f: 620, f2: 440, dur: .08, type: "triangle", gain: .07 });
++      this.noise(.08, .065, 2200, 1.5, .04);
++    } else if (art === "pinsel") {
++      this.noise(.25, .055, 2100, .6); this.noise(.18, .04, 1350, .7, .12);
++    } else if (art === "massband") {
++      this.tone({ f: 920, f2: 310, dur: .12, type: "triangle", gain: .065 });
++      this.tone({ f: 290, f2: 120, dur: .09, type: "triangle", gain: .065, delay: .12 });
++    } else if (art === "kleber") {
++      this.noise(.17, .07, 700, 1.1); this.tone({ f: 120, f2: 320, dur: .14, type: "sine", gain: .06, delay: .05 });
++    } else if (art === "plane") {
++      this.noise(.62, .08, 750, .6); this.tone({ f: 95, f2: 65, dur: .4, type: "triangle", gain: .045, attack: .08 });
++    }
++  }
++
+   /** Sanftes, freundliches Hundebellen (Odin heller, Apollo etwas tiefer). */
+   wuff(tief = false) {
+     const f0 = tief ? 175 : 245;
+diff --git a/src/game/einzug.ts b/src/game/einzug.ts
+new file mode 100644
+index 0000000..ed0b303
+--- /dev/null
++++ b/src/game/einzug.ts
+@@ -0,0 +1,529 @@
++import { drawMethanFrog } from "./lieferfrosch";
++import { zeichnePostwagen } from "./postfrosch";
++import type { WerkzeugArt } from "./audio";
++
++type C = CanvasRenderingContext2D;
++type Pt = [number, number];
++
++export const EINZUG_SCHLUESSEL = "lcp1.advent.einzug.v1";
++export const EINZUG_DAUER = 30;
++export const EINZUG_ANFANG = 6;
++export const EINZUG_PLANE_HOCH = EINZUG_ANFANG + 28;
++export const EINZUG_PLANE_OBEN = 8;
++export const EINZUG_PLANE_HOEHE = 578;
++export const EINZUG_WERK_START = EINZUG_ANFANG + 0.12;
++/** 15 Sekunden leer sichtbar: erst schaut Luni, der Wagen kommt in den letzten sechs Sekunden an. */
++export const EINZUG_LEER_DAUER = 15;
++export const EINZUG_VORLAUF = EINZUG_LEER_DAUER - EINZUG_ANFANG;
++export const EINZUG_ENDE = EINZUG_VORLAUF + EINZUG_ANFANG + EINZUG_DAUER;
++export const EINZUG_LUNI_START = 220;
++export const EINZUG_FROSCH_GANG = 0.75;
++const TAU = Math.PI * 2;
++const PARK = -14;
++const BODEN = 452;
++const TUR = { x: 135, y: 366, w: 52, h: 82 };
++
++export type EinzugPhase = "bereit" | "lauf" | "geschenk" | "fertig";
++export interface EinzugStand { v: 1; phase: EinzugPhase; t: number; kranz: boolean; }
++export interface EinzugRaum {
++  id: string;
++  name: string;
++  x: number;
++  y: number;
++  breite: number;
++  werkzeug: WerkzeugArt;
++  takt: number;
++}
++
++/** Neun identische Helfer: genau einer in jedem Arbeitsbereich, Treppenhaus inklusive. */
++export const EINZUG_RAEUME: readonly EinzugRaum[] = [
++  { id: "flur", name: "Flur", x: 212, y: 448, breite: 20, werkzeug: "hochdruck", takt: 1.65 },
++  { id: "wohnzimmer", name: "Wohnzimmer", x: 390, y: 448, breite: 42, werkzeug: "hammer", takt: 1.2 },
++  { id: "kueche", name: "Küche", x: 660, y: 448, breite: 43, werkzeug: "akku", takt: 1.45 },
++  { id: "schlafzimmer", name: "Schlafzimmer", x: 360, y: 324, breite: 36, werkzeug: "kettensaege", takt: 1.8 },
++  { id: "badezimmer", name: "Badezimmer", x: 590, y: 324, breite: 32, werkzeug: "bohrer", takt: 1.55 },
++  { id: "gaming", name: "Gaming-Zimmer", x: 370, y: 200, breite: 45, werkzeug: "pinsel", takt: 1.7 },
++  { id: "musik", name: "Musikzimmer", x: 645, y: 200, breite: 38, werkzeug: "schweiss", takt: 1.9 },
++  { id: "treppenhaus", name: "Treppenhaus", x: 760, y: 390, breite: 18, werkzeug: "kleber", takt: 1.65 },
++  { id: "keller", name: "Keller", x: 650, y: 572, breite: 55, werkzeug: "pressluft", takt: 1.25 },
++];
++
++/** Möbelstationen, die vor der Enthüllung nicht anklickbar sind. */
++export const EINZUG_MOEBEL = new Set([
++  "garderobe", "buecher", "sofa", "tv_e", "tv_d", "kaffee", "tee", "herd", "esstisch", "tabak",
++  "bett", "nachttisch", "kleiderschrank", "spiegelschrank", "buerste", "brille", "dusche", "gaming",
++  "gol_game", "flauschi_modul", "spielregal", "klavier", "saxophon", "platten", "mikrofon", "gitarre",
++  "krempel", "raucherstuhl", "aschenbecher", "eimer", "xmaskiste", "lavalampe", "kerzen", "koffer",
++]);
++
++const k = (v: number) => Math.max(0, Math.min(1, v));
++const weich = (v: number) => { const n = k(v); return n * n * (3 - 2 * n); };
++const lerp = (a: number, b: number, v: number) => a + (b - a) * v;
++const werkStart = (i: number) => EINZUG_WERK_START + i * 0.14;
++const helferStart = (i: number) => EINZUG_ANFANG + 0.35 + i * 0.12;
++const helferEnde = (i: number) => 30.8 + i * 0.18 - (EINZUG_WEGE[i] ? wegDauer(EINZUG_WEGE[i]) : 0);
++
++/** Ein Weg beschreibt echte Übergänge, nicht einen Sprung zum Zielraum. */
++export interface EinzugWegpunkt { x: number; y: number; tuer?: "haus" | "keller" | "schleuse" | "raum"; }
++const HAUS_EINGANG: EinzugWegpunkt = { x: 161, y: 448, tuer: "haus" };
++const KELLER_TREPPE: EinzugWegpunkt = { x: 523, y: 448, tuer: "keller" };
++const KELLER_FUSS: EinzugWegpunkt = { x: 413, y: 572 };
++const KELLER_SCHLEUSE: EinzugWegpunkt = { x: 590, y: 572, tuer: "schleuse" };
++const TREPPE_OG: EinzugWegpunkt = { x: 818, y: 448 };
++const TREPPE_OG_OBEN: EinzugWegpunkt = { x: 694, y: 324 };
++const TREPPE_DG: EinzugWegpunkt = { x: 136, y: 324 };
++const TREPPE_DG_OBEN: EinzugWegpunkt = { x: 264, y: 200 };
++const WOHNZIMMER_TUER: EinzugWegpunkt = { x: 250, y: 448, tuer: "raum" };
++const KUECHE_TUER: EinzugWegpunkt = { x: 560, y: 448, tuer: "raum" };
++const SCHLAFZIMMER_TUER: EinzugWegpunkt = { x: 270, y: 324, tuer: "raum" };
++const BADEZIMMER_TUER: EinzugWegpunkt = { x: 490, y: 324, tuer: "raum" };
++const MUSIKZIMMER_TUER: EinzugWegpunkt = { x: 530, y: 200, tuer: "raum" };
++
++/** Durchlaufpunkte je Helfer: zuerst Haustür, dann vorhandene Treppen und die sichtbaren Türen. */
++export const EINZUG_WEGE: readonly (readonly EinzugWegpunkt[])[] = [
++  [HAUS_EINGANG, { x: 190, y: 448 }, { x: 212, y: 448 }],
++  [HAUS_EINGANG, WOHNZIMMER_TUER, { x: 320, y: 448 }, { x: 390, y: 448 }],
++  [HAUS_EINGANG, WOHNZIMMER_TUER, KUECHE_TUER, { x: 660, y: 448 }],
++  [HAUS_EINGANG, WOHNZIMMER_TUER, KUECHE_TUER, TREPPE_OG, TREPPE_OG_OBEN, BADEZIMMER_TUER, { x: 360, y: 324 }],
++  [HAUS_EINGANG, WOHNZIMMER_TUER, KUECHE_TUER, TREPPE_OG, TREPPE_OG_OBEN, BADEZIMMER_TUER, { x: 590, y: 324 }],
++  [HAUS_EINGANG, WOHNZIMMER_TUER, KUECHE_TUER, TREPPE_OG, TREPPE_OG_OBEN, BADEZIMMER_TUER, SCHLAFZIMMER_TUER, TREPPE_DG, TREPPE_DG_OBEN, { x: 370, y: 200 }],
++  [HAUS_EINGANG, WOHNZIMMER_TUER, KUECHE_TUER, TREPPE_OG, TREPPE_OG_OBEN, BADEZIMMER_TUER, SCHLAFZIMMER_TUER, TREPPE_DG, TREPPE_DG_OBEN, MUSIKZIMMER_TUER, { x: 645, y: 200 }],
++  [HAUS_EINGANG, WOHNZIMMER_TUER, KUECHE_TUER, TREPPE_OG, { x: 760, y: 390 }],
++  [HAUS_EINGANG, WOHNZIMMER_TUER, { x: 410, y: 448 }, KELLER_TREPPE, KELLER_FUSS, KELLER_SCHLEUSE, { x: 650, y: 572 }],
++];
++
++/** Etwas schneller als normal, damit der Weg sichtbar, aber nicht langatmig ist. */
++const WEGE_TEMPO = 240;
++const WEGE_PAUSE = 0.08;
++const wegDauer = (weg: readonly EinzugWegpunkt[]) => {
++  let d = 0;
++  for (let j = 1; j < weg.length; j++) {
++    const a = weg[j - 1], b = weg[j];
++    d += Math.hypot(b.x - a.x, b.y - a.y) / WEGE_TEMPO + (a.tuer || b.tuer ? WEGE_PAUSE * 2 : WEGE_PAUSE);
++  }
++  return d;
++};
++const HELFER_ANKUNFT: readonly number[] = EINZUG_WEGE.map((weg, i) => helferStart(i) + wegDauer(weg));
++
++/** Interpoliert auf den vorhandenen Treppen, ohne über Wände oder durch Türen zu springen. */
++export function einzugWeg(i: number, t: number) {
++  const weg = EINZUG_WEGE[i];
++  if (!weg) return null;
++  const start = helferStart(i), ende = helferEnde(i);
++  const dauerGesamt = wegDauer(weg);
++  if (t < start || t >= ende + dauerGesamt) return null;
++  const zurueck = t >= ende;
++  const punkte = zurueck ? [...weg].reverse() : weg;
++  let rest = zurueck ? t - ende : t - start;
++  for (let j = 1; j < punkte.length; j++) {
++    const a = punkte[j - 1], b = punkte[j];
++    const dist = Math.hypot(b.x - a.x, b.y - a.y);
++    const dauer = dist / WEGE_TEMPO + (a.tuer || b.tuer ? WEGE_PAUSE * 2 : WEGE_PAUSE);
++    if (rest <= dauer) {
++      const p = k((rest - (a.tuer || b.tuer ? WEGE_PAUSE : 0)) / (dist / WEGE_TEMPO));
++      return { x: lerp(a.x, b.x, p), y: lerp(a.y, b.y, p), face: (b.x >= a.x ? 1 : -1) as 1 | -1,
++        tuer: a.tuer ?? b.tuer ?? null, zurueck, p, segment: j };
++    }
++    rest -= dauer;
++  }
++  return null;
++}
++
++/** Position und Tätigkeit eines Helfers: mehr Bewegung, aber innerhalb seines eigenen Arbeitsbereichs. */
++export function einzugHelfer(i: number, t: number) {
++  const r = EINZUG_RAEUME[i];
++  if (!r) return null;
++  const ankunft = HELFER_ANKUNFT[i];
++  const q = t - ankunft;
++  if (q < 0 || t >= helferEnde(i)) return null;
++  const w = q * (i % 2 ? 3 : 3.4) + i * 1.7;
++  const hin = Math.sin(w);
++  const bewegung = Math.cos(w);
++  const breite = r.breite * (0.78 + 0.17 * Math.abs(Math.sin(q * 1.1 + i)));
++  let x = r.x + hin * breite;
++  if (r.id === "kueche") x = Math.min(690, x);
++  if (r.id === "flur") x = Math.min(237, x);
++  if (r.id === "treppenhaus") x = Math.max(742, Math.min(790, x));
++  const y = r.id === "treppenhaus" ? x - 370 : r.y;
++  return {
++    x, y, face: (bewegung >= 0 ? 1 : -1) as 1 | -1,
++    bewegt: Math.abs(bewegung) > 0.22, arbeitet: q > 0.15 && Math.floor(q / 1.6) % 4 !== 3,
++    traegt: Math.floor(q / 2.4) % 3 === 2, werkzeug: r.werkzeug, q,
++  };
++}
++
++/** Der Bote flitzt durch die offenen Wege und Treppen, ohne einen weiteren Helfer zu erfinden. */
++export function einzugBote(t: number) {
++  if (t < 8 || t >= 31.6) return null;
++  const weg: readonly Pt[] = [[175, 448], [350, 448], [600, 448], [818, 448], [694, 324], [590, 324], [360, 324],
++    [136, 324], [264, 200], [645, 200], [264, 200], [136, 324], [694, 324], [818, 448], [600, 448], [350, 448], [160, 448]];
++  const dauer = 1.45, ab = Math.max(0, t - 8), i = Math.min(weg.length - 2, Math.floor(ab / dauer));
++  const a = weg[i], b = weg[i + 1], p = weich((ab - i * dauer) / dauer);
++  return { x: lerp(a[0], b[0], p), y: lerp(a[1], b[1], p), face: (b[0] >= a[0] ? 1 : -1) as 1 | -1,
++    bewegt: p > 0.08 && p < 0.92, werkzeug: (i % 3 === 0 ? "massband" : i % 3 === 1 ? "schrauber" : "hammer") as WerkzeugArt };
++}
++
++/** Lunis langsamer Rundgang: Flur, Wohnzimmer, Küche, Treppenhaus; Tempo exakt die Hälfte. */
++export function einzugRundgang(t: number, normalTempo = 80) {
++  const tempo = Math.max(1, normalTempo / 2), restMax = EINZUG_LEER_DAUER;
++  let rest = Math.max(0, Math.min(restMax, t)), x = EINZUG_LUNI_START;
++  const pause = 0.8;
++  const raum = (v: number) => v < 250 ? "Flur" : v < 560 ? "Wohnzimmer" : v < 694 ? "Küche" : "Treppenhaus";
++  if (rest < pause) return { x, face: -1 as const, moving: false, raum: raum(x) };
++  rest -= pause;
++  for (const ziel of [350, 600, 720]) {
++    const dauer = Math.abs(ziel - x) / tempo;
++    if (rest < dauer) {
++      const position = lerp(x, ziel, rest / dauer);
++      return { x: position, face: 1 as const, moving: true, raum: raum(position) };
++    }
++    rest -= dauer; x = ziel;
++    if (rest < pause) return { x, face: (ziel === 350 ? -1 : 1) as 1 | -1, moving: false, raum: raum(x) };
++    rest -= pause;
++  }
++  return { x, face: 1 as const, moving: false, raum: raum(x) };
++}
++
++/** Eigenes Einzugs-Modul: keine DOM- oder Speicherzugriffe, nur Takt und Canvas. */
++export class Einzug {
++  phase: EinzugPhase = "bereit";
++  t = 0;
++  kranz = false;
++  private naechster: number[] = EINZUG_RAEUME.map((_r, i) => werkStart(i));
++
++  /** Die Möbel liegen schon unter der Plane, sobald sie hochgezogen wird – nie erst am Ende. */
++  get moebelDa() { return this.phase === "geschenk" || this.phase === "fertig" || (this.phase === "lauf" && this.szeneT >= EINZUG_PLANE_HOCH - 1e-6); }
++  get leer() { return !this.moebelDa; }
++  get aktiv() { return this.phase === "lauf"; }
++  get szeneT() { return Math.max(0, this.t - EINZUG_VORLAUF); }
++  get planeUnterkante() { return EINZUG_PLANE_OBEN + EINZUG_PLANE_HOEHE * this.plane; }
++  get plane() {
++    if (this.phase !== "lauf") return 0;
++    const t = this.szeneT;
++    if (t <= EINZUG_ANFANG + 1e-6) return 0;
++    if (t < EINZUG_ANFANG + 2) return weich((t - EINZUG_ANFANG) / 2);
++    if (t < EINZUG_PLANE_HOCH) return 1;
++    return 1 - weich((t - EINZUG_PLANE_HOCH) / 2);
++  }
++  get tuer() {
++    if (this.phase !== "lauf") return 0;
++    const t = this.szeneT;
++    const a = weich((t - 4.4) / 0.4) * (1 - weich((t - 12.8) / 0.5));
++    const b = weich((t - 30.8) / 0.4) * (1 - weich((t - 33.0) / 0.4));
++    return Math.max(a, b);
++  }
++  tuerOffen(id: "haus" | "keller" | "schleuse" | "raum") {
++    if (id === "haus") return this.tuer;
++    const t = this.szeneT;
++    for (let i = 0; i < EINZUG_WEGE.length; i++) {
++      const w = einzugWeg(i, t);
++      if (w?.tuer === id) return 1;
++    }
++    return 0;
++  }
++  get seite() {
++    if (this.phase !== "lauf") return 0;
++    const t = this.szeneT;
++    return weich((t - 6.8) / 0.7) * (1 - weich((t - 33.0) / 0.6));
++  }
++
++  start() {
++    this.phase = "lauf";
++    this.t = 0;
++    this.kranz = false;
++    this.naechster = EINZUG_RAEUME.map((_r, i) => werkStart(i));
++  }
++
++  fertig(kranz = false) {
++    this.phase = "fertig";
++    this.t = EINZUG_ENDE;
++    this.kranz = kranz;
++  }
++
++  geschenkFertig() { this.fertig(true); }
++
++  stand(): EinzugStand { return { v: 1, phase: this.phase, t: this.t, kranz: this.kranz }; }
++
++  wiederherstellen(s: EinzugStand | null) {
++    if (!s || s.v !== 1 || !["bereit", "lauf", "geschenk", "fertig"].includes(s.phase)) return false;
++    this.phase = s.phase;
++    this.t = Number.isFinite(s.t) ? k(s.t / EINZUG_ENDE) * EINZUG_ENDE : 0;
++    this.kranz = !!s.kranz;
++    if (this.phase === "geschenk" || this.phase === "fertig") this.t = EINZUG_ENDE;
++    if (this.phase === "lauf" && this.t >= EINZUG_ENDE) this.phase = "geschenk";
++    this.naechster = EINZUG_RAEUME.map((_r, i) => Math.max(this.szeneT + 0.08, werkStart(i)));
++    return true;
++  }
++
++  tick(dt: number): WerkzeugArt[] {
++    if (this.phase !== "lauf" || !Number.isFinite(dt) || dt <= 0) return [];
++    const vorher = this.szeneT;
++    this.t = Math.min(EINZUG_ENDE, this.t + dt);
++    if (Math.abs(this.t - EINZUG_LEER_DAUER) < 1e-6) this.t = EINZUG_LEER_DAUER;
++    if (EINZUG_ENDE - this.t < 1e-6) this.t = EINZUG_ENDE;
++    const jetzt = this.szeneT;
++    const ger = [] as WerkzeugArt[];
++    if (vorher < EINZUG_ANFANG && jetzt >= EINZUG_ANFANG) ger.push("plane");
++    if (vorher < EINZUG_PLANE_HOCH && jetzt >= EINZUG_PLANE_HOCH) ger.push("plane");
++    const anlauf = [["hammer", 0.18], ["saege", 0.46], ["pressluft", 0.78], ["bohrer", 1.06], ["hochdruck", 1.3]] as const;
++    for (const [art, ab] of anlauf) {
++      if (vorher < EINZUG_ANFANG + ab && jetzt >= EINZUG_ANFANG + ab) ger.push(art);
++    }
++    for (let i = 0; i < EINZUG_RAEUME.length; i++) {
++      const r = EINZUG_RAEUME[i];
++      if (jetzt < werkStart(i) || jetzt >= 31.8) continue;
++      if (jetzt >= this.naechster[i]) {
++        ger.push(r.werkzeug);
++        this.naechster[i] = jetzt + Math.max(0.65, r.takt * 0.55);
++      }
++    }
++    if (this.t >= EINZUG_ENDE) this.phase = "geschenk";
++    return ger;
++  }
++
++  /** Wagen, Bote und die neun Helfer vor dem Haus. Der Hausbereich selbst bleibt durch die Tür sichtbar. */
++  drawAussen(c: C, sky: CanvasImageSource, festlich = false) {
++    if (this.phase !== "lauf" || this.t < EINZUG_VORLAUF) return;
++    const t = this.szeneT;
++    c.save(); c.beginPath(); c.rect(0, 0, 98, 600); c.clip();
++    const fahr = t < 4.2 ? lerp(-134, PARK, weich(t / 4.2)) : PARK;
++    zeichnePostwagen(c, fahr, BODEN, {
++      schiebe: this.seite, fahrerTuer: weich((t - 4.2) / 0.35) * (1 - weich((t - 4.6) / 0.4)),
++      rad: (fahr + 134) / 7, festlich, t, paketImWagen: false, fahrerSichtbar: t < 4.3 || t >= 32.4,
++    });
++    if (t >= 4.5 && t < 5.3) {
++      const p = weich((t - 4.5) / 0.8);
++      this.frosch(c, lerp(64, 160, p), BODEN + 2, t, 1, p < 0.98 ? "run" : "stand", 0.68);
++    }
++    for (let i = 0; i < 9; i++) {
++      const p = this.hilfeWeg(i, t);
++      if (p !== null && p.x < 98) this.frosch(c, p.x, BODEN + 2, t + i * 0.11, p.face, "run", 0.67);
++    }
++    if (t >= 31.6 && t < 32.4) {
++      const p = weich((t - 31.6) / 0.8);
++      this.frosch(c, lerp(160, 60, p), BODEN + 2, t, -1, "run", 0.68);
++    }
++    c.restore();
++
++    // Türöffnung: die Frösche verschwinden nicht in der Wand, sondern gehen wirklich hinein/hinaus.
++    if (this.tuer > 0.01) {
++      c.save(); c.beginPath(); c.rect(TUR.x, TUR.y, TUR.w, TUR.h); c.clip();
++      c.drawImage(sky, 0, 0, 960, 600);
++      c.fillStyle = "#e8eff6"; c.fillRect(TUR.x, 440, TUR.w, 8);
++      c.fillStyle = "#ffffff"; c.fillRect(TUR.x, 440, TUR.w, 1.5);
++      if (t >= 4.5 && t < 5.3) {
++        const p = weich((t - 4.5) / 0.8);
++        this.frosch(c, lerp(64, 160, p), 448, t, 1, "run", 0.68);
++      }
++      for (let i = 0; i < 9; i++) {
++        const p = this.hilfeWeg(i, t);
++        if (p !== null && p.x >= 130 && p.x < 190) this.frosch(c, p.x, 448, t + i * 0.11, p.face, "run", 0.67);
++      }
++      if (t >= 31.6 && t < 32.4) {
++        const p = weich((t - 31.6) / 0.8);
++        this.frosch(c, lerp(160, 60, p), 448, t, -1, "run", 0.68);
++      }
++      const blatt = TUR.w * (1 - 0.8 * this.tuer);
++      c.fillStyle = "#6e4a2f"; c.fillRect(TUR.x, TUR.y, blatt, TUR.h);
++      c.fillStyle = "#5a3b25"; c.fillRect(TUR.x + blatt * 0.1, TUR.y + 6, blatt * 0.8, 32);
++      c.fillRect(TUR.x + blatt * 0.1, TUR.y + 44, blatt * 0.8, 32);
++      c.fillStyle = "rgba(0,0,0,.3)"; c.fillRect(TUR.x + blatt - 1.6, TUR.y, 1.6, TUR.h);
++      c.restore();
++    }
++    // Der Bote geht sichtbar über die Schwelle in den Flur, bevor die Plane herunterkommt.
++    if (t >= 5.3 && t < 6.0) {
++      const p = weich((t - 5.3) / 0.7);
++      c.save(); c.beginPath(); c.rect(TUR.x, TUR.y, 72, TUR.h); c.clip();
++      this.frosch(c, lerp(160, 205, p), 448, t, 1, "run", 0.68); c.restore();
++    }
++    // Eine gemeinsame große Kiste: die beiden ersten Helfer tragen sie zusammen.
++    if (t >= 7.3 && t < 8.6) {
++      const a = this.hilfeWeg(0, t)?.x ?? (t < 7.3 ? 30 : 160);
++      const b = this.hilfeWeg(1, t)?.x ?? (t < 7.48 ? 30 : 160);
++      const x = (a + b) / 2;
++      if (x < 98 || x > 132) {
++        c.save(); if (x >= 98) { c.beginPath(); c.rect(TUR.x, TUR.y, TUR.w, TUR.h); c.clip(); }
++        this.kiste(c, x + 6, BODEN - 16, 1.15);
++        c.restore();
++      }
++    }
++  }
++
++  /** Plane über dem Haus, mit einer Türlücke, solange die Helfer herein- oder hinausgehen. */
++  drawPlane(c: C) {
++    const deck = this.plane;
++    if (deck <= 0.001) return;
++    const t = this.szeneT;
++    c.save();
++    c.beginPath();
++    c.moveTo(86, 128); c.lineTo(470, 22); c.lineTo(854, 128); c.lineTo(842, 586);
++    c.lineTo(350, 586); c.lineTo(350, 460); c.lineTo(98, 460); c.lineTo(98, 128); c.closePath();
++    if (this.tuer > 0.05) c.rect(TUR.x, TUR.y, TUR.w, TUR.h);
++    c.clip(this.tuer > 0.05 ? "evenodd" : "nonzero");
++    c.beginPath(); c.rect(86, EINZUG_PLANE_OBEN, 768, EINZUG_PLANE_HOEHE * deck); c.clip();
++    const g = c.createLinearGradient(0, 24, 0, 586);
++    g.addColorStop(0, "#e7d8b8"); g.addColorStop(0.5, "#d8c39d"); g.addColorStop(1, "#baa17a");
++    c.fillStyle = g; c.fillRect(86, 8, 768, 578);
++    c.fillStyle = "rgba(80,61,37,.11)";
++    for (let x = 98; x < 842; x += 34) c.fillRect(x, 8, 2, 578);
++    c.strokeStyle = "rgba(73,57,38,.17)"; c.lineWidth = 1;
++    for (const y of [200, 324, 448]) { c.beginPath(); c.moveTo(100, y); c.lineTo(838, y); c.stroke(); }
++    for (const [x, y0, y1] of [[250, 324, 448], [560, 324, 448], [490, 200, 324], [530, 35, 200], [590, 448, 572]]) {
++      c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke();
++    }
++    c.fillStyle = "rgba(66,52,34,.09)"; c.fillRect(100, 568, 730, 12);
++    c.fillStyle = "rgba(77,60,37,.16)"; c.fillRect(98, 8, 742, 8);
++    c.fillStyle = "#7e6848"; c.fillRect(98, 9, 742, 2);
++    c.fillStyle = "#e3bd6b"; c.fillRect(102, 12, 6, 6); c.fillRect(830, 12, 6, 6);
++    // Der untere Saum zieht mit hoch: die Einrichtung darunter ist bereits gezeichnet.
++    const kante = this.planeUnterkante;
++    if (deck > 0.01 && deck < 1) {
++      c.fillStyle = "rgba(62,46,28,.28)"; c.fillRect(98, kante - 4, 742, 4);
++      c.strokeStyle = "rgba(255,236,193,.75)"; c.lineWidth = 1.2; c.beginPath();
++      c.moveTo(98, kante - 3); c.quadraticCurveTo(470, kante - 6, 840, kante - 3); c.stroke();
++    }
++
++    for (let i = 0; i < EINZUG_RAEUME.length; i++) {
++      const w = einzugWeg(i, t);
++      if (w) {
++        if (w.tuer === "raum") {
++          const rechts = w.face > 0, x = w.x, y = w.y;
++          c.save(); c.strokeStyle = "rgba(62,49,36,.75)"; c.lineWidth = 2;
++          c.beginPath(); c.moveTo(x, y - 78); c.lineTo(x + (rechts ? 15 : -15), y - 73); c.lineTo(x + (rechts ? 15 : -15), y - 7); c.lineTo(x, y - 4); c.stroke(); c.restore();
++        }
++        this.schattenFrosch(c, w.x, w.y, t + i * 0.27, w.face, false, EINZUG_RAEUME[i].werkzeug, true, w.segment < 4 && !w.zurueck);
++        continue;
++      }
++      const h = einzugHelfer(i, t);
++      if (!h) continue;
++      this.schattenFrosch(c, h.x, h.y, t + i * 0.27, h.face, h.arbeitet, h.werkzeug, h.bewegt, h.traegt);
++      if (h.arbeitet) this.staub(c, h.x, h.y, t, i);
++    }
++    // Luni hilft im Treppenhaus: kleiner Schatten mit langen Haaren und einer Schraube in der Hand.
++    if (t > 9.4 && t < 31.5) this.luni(c, 720 + Math.sin(t * 0.65) * 8, 448, t);
++    // Der Bote flitzt über die Treppen und schaut in mehreren Räumen nach dem Rechten.
++    const bote = einzugBote(t);
++    if (bote) this.schattenFrosch(c, bote.x, bote.y, t * 1.5, bote.face, true, bote.werkzeug, bote.bewegt, false);
++    c.restore();
++  }
++
++  private hilfeWeg(i: number, t: number): { x: number; face: 1 | -1 } | null {
++    const ein = 7.3 + i * 0.18;
++    if (t >= ein && t < ein + EINZUG_FROSCH_GANG) return { x: lerp(30, 160, weich((t - ein) / EINZUG_FROSCH_GANG)), face: 1 };
++    const raus = 30.8 + i * 0.18;
++    if (t >= raus && t < raus + EINZUG_FROSCH_GANG) return { x: lerp(160, 30, weich((t - raus) / EINZUG_FROSCH_GANG)), face: -1 };
++    return null;
++  }
++
++  private frosch(c: C, x: number, y: number, t: number, face: 1 | -1, pose: "run" | "walk" | "stand", scale: number) {
++    c.save(); c.translate(x, y); c.scale(face, 1);
++    drawMethanFrog(c, 0, 0, { t, pose, walk: t * (pose === "run" ? 11.5 : 6.2), scale, shadow: true, expr: "friendly", edit: {} });
++    c.restore();
++  }
++
++  private kiste(c: C, x: number, y: number, s = 1) {
++    c.save(); c.translate(x, y); c.scale(s, s);
++    c.fillStyle = "rgba(35,26,18,.25)"; c.beginPath(); c.ellipse(0, 3, 17, 3.4, 0, 0, TAU); c.fill();
++    c.fillStyle = "#9f683c"; c.beginPath(); c.roundRect(-16, -20, 32, 22, 2); c.fill();
++    c.fillStyle = "#d1a06b"; c.fillRect(-16, -20, 32, 3.4); c.fillRect(-16, -3, 32, 3.5);
++    c.fillStyle = "#bb8551"; c.fillRect(-13, -16, 26, 12);
++    c.fillStyle = "#7c5031"; c.fillRect(-13, -13, 26, 1.1); c.fillRect(-13, -7, 26, 1.1);
++    c.fillStyle = "#f1d49b"; c.fillRect(-2, -20, 4, 22);
++    c.fillStyle = "#523e2b"; c.fillRect(-1, -12, 2, 3);
++    c.restore();
++  }
++
++  private schattenFrosch(c: C, x: number, y: number, t: number, face: 1 | -1, arbeitet: boolean, werkzeug: WerkzeugArt, bewegt = false, traegt = false) {
++    c.save(); c.translate(x, y); c.scale(face, 1);
++    const beweg = Math.sin(t * 13.5) * 3.2;
++    if (bewegt) {
++      c.strokeStyle = "rgba(48,43,33,.24)"; c.lineWidth = 1.2; c.lineCap = "round";
++      c.beginPath(); c.moveTo(-13, -22); c.lineTo(-23, -22); c.moveTo(-15, -15); c.lineTo(-28, -15); c.moveTo(-12, -8); c.lineTo(-20, -8); c.stroke();
++    }
++    if (traegt) {
++      c.fillStyle = "rgba(44,39,30,.68)"; c.fillRect(-20, -26, 17, 4); c.fillRect(-18, -23, 3, 7);
++    }
++    c.fillStyle = "rgba(47,44,35,.18)"; c.beginPath(); c.ellipse(0, 2, 13, 2.8, 0, 0, TAU); c.fill();
++    c.strokeStyle = "rgba(44,43,34,.76)"; c.lineCap = "round"; c.lineJoin = "round"; c.lineWidth = 4.2;
++    c.beginPath(); c.moveTo(-4, -15); c.lineTo(-7 + beweg, -8); c.lineTo(-10 + beweg, -1); c.moveTo(4, -15); c.lineTo(8 - beweg, -8); c.lineTo(11 - beweg, -1); c.stroke();
++    c.fillStyle = "rgba(44,43,34,.8)"; c.beginPath(); c.ellipse(0, -23, 8.5, 12, 0, 0, TAU); c.fill();
++    c.beginPath(); c.ellipse(0, -40, 11, 8.3, 0, 0, TAU); c.fill();
++    c.beginPath(); c.ellipse(-5, -47, 3.8, 4.2, 0, 0, TAU); c.ellipse(5, -47, 3.8, 4.2, 0, 0, TAU); c.fill();
++    c.fillStyle = "rgba(31,31,29,.86)"; c.beginPath(); c.moveTo(-10, -46); c.quadraticCurveTo(-8, -53, 3, -52); c.quadraticCurveTo(10, -51, 12, -47); c.closePath(); c.fill();
++    c.fillRect(-11, -47, 25, 2.3);
++    c.strokeStyle = "rgba(44,43,34,.78)"; c.lineWidth = 3.2;
++    c.beginPath(); c.moveTo(-6, -29); c.lineTo(-11, -22); c.lineTo(-9, -17); c.stroke();
++    const hand: Pt = arbeitet ? [13 + Math.sin(t * 9) * 3, -26 + Math.sin(t * 13) * 4] : [11, -23];
++    c.beginPath(); c.moveTo(6, -29); c.lineTo(11, -23); c.lineTo(hand[0], hand[1]); c.stroke();
++    this.werkzeug(c, hand, werkzeug, t, arbeitet);
++    c.restore();
++  }
++
++  private staub(c: C, x: number, y: number, t: number, i: number) {
++    const v = (t * 1.6 + i * 0.37) % 1;
++    c.save(); c.globalAlpha *= (1 - v) * 0.38;
++    c.fillStyle = "#f8e7bb";
++    for (let j = 0; j < 3; j++) {
++      const a = (j - 1) * 0.8 + i;
++      c.beginPath(); c.arc(x + Math.cos(a) * (6 + v * 14), y - 3 - v * (9 + j * 3), 0.65 + j * 0.25, 0, TAU); c.fill();
++    }
++    c.restore();
++  }
++
++  private luni(c: C, x: number, y: number, t: number) {
++    c.save(); c.translate(x, y);
++    c.fillStyle = "rgba(47,44,35,.18)"; c.beginPath(); c.ellipse(0, 2, 11, 2.8, 0, 0, TAU); c.fill();
++    c.fillStyle = "rgba(44,43,34,.72)"; c.beginPath(); c.ellipse(0, -27, 8, 13, 0, 0, TAU); c.fill();
++    c.beginPath(); c.ellipse(-1, -43, 9, 10, 0, 0, TAU); c.fill();
++    c.beginPath(); c.moveTo(-8, -45); c.quadraticCurveTo(-15, -30, -10, -20); c.quadraticCurveTo(-4, -16, 1, -20); c.lineTo(6, -43); c.closePath(); c.fill();
++    c.strokeStyle = "rgba(44,43,34,.78)"; c.lineWidth = 3.6; c.lineCap = "round";
++    c.beginPath(); c.moveTo(-4, -16); c.lineTo(-5, -1); c.moveTo(4, -16); c.lineTo(6, -1); c.stroke();
++    c.beginPath(); c.moveTo(-6, -29); c.lineTo(-12, -23); c.lineTo(-10, -17); c.moveTo(6, -29); c.lineTo(11, -23); c.lineTo(15, -28 + Math.sin(t * 4) * 2); c.stroke();
++    c.strokeStyle = "rgba(50,45,34,.85)"; c.lineWidth = 1.3; c.beginPath(); c.moveTo(15, -28); c.lineTo(18, -31); c.stroke();
++    c.restore();
++  }
++
++  private werkzeug(c: C, hand: Pt, art: WerkzeugArt, t: number, aktiv: boolean) {
++    const [x, y] = hand;
++    c.save(); c.translate(x, y); c.strokeStyle = "rgba(34,32,28,.92)"; c.fillStyle = "rgba(34,32,28,.92)"; c.lineCap = "round"; c.lineJoin = "round"; c.lineWidth = 2;
++    const schlag = aktiv ? Math.sin(t * 15) : 0;
++    if (art === "hammer") {
++      c.rotate(-0.35 + schlag * 0.8); c.beginPath(); c.moveTo(0, 5); c.lineTo(0, -12); c.stroke(); c.fillRect(-7, -14, 14, 5);
++      if (aktiv && schlag < -0.4) { c.strokeStyle = "#fff2bc"; c.lineWidth = 1; c.beginPath(); c.moveTo(-7, 1); c.lineTo(-13, -3); c.moveTo(-8, 3); c.lineTo(-14, 3); c.moveTo(-5, 1); c.lineTo(-9, 7); c.stroke(); }
++    } else if (art === "saege") {
++      c.rotate(-0.15 + schlag * 0.18); c.beginPath(); c.moveTo(-9, -3); c.lineTo(12, -3); c.stroke();
++      for (let i = 0; i < 6; i++) { c.beginPath(); c.moveTo(-7 + i * 3, -3); c.lineTo(-5.5 + i * 3, 1); c.lineTo(-4 + i * 3, -3); c.stroke(); }
++      c.beginPath(); c.moveTo(-8, -3); c.lineTo(-11, -9); c.lineTo(-6, -11); c.lineTo(-3, -5); c.stroke();
++      if (aktiv && schlag > 0.3) { c.strokeStyle = "#f5dca4"; c.lineWidth = 0.8; c.beginPath(); c.moveTo(12, -1); c.lineTo(16, 2); c.moveTo(11, 2); c.lineTo(15, 5); c.stroke(); }
++    } else if (art === "kettensaege") {
++      c.rotate(-0.25 + schlag * 0.1); c.fillRect(-6, -8, 11, 8); c.fillRect(-3, -1, 3, 7);
++      c.strokeStyle = "rgba(34,32,28,.92)"; c.lineWidth = 2; c.beginPath(); c.roundRect(4, -8, 18, 6, 3); c.stroke();
++      for (let i = 0; i < 5; i++) { c.beginPath(); c.moveTo(7 + i * 3, -8); c.lineTo(8 + i * 3, -10); c.stroke(); }
++      if (aktiv) { c.strokeStyle = "#ffe7aa"; c.lineWidth = 1; c.beginPath(); c.moveTo(18, -2); c.lineTo(24, 1); c.moveTo(20, -5); c.lineTo(26, -5); c.stroke(); }
++    } else if (art === "schweiss") {
++      c.fillRect(-4, -8, 8, 12); c.beginPath(); c.moveTo(3, -6); c.lineTo(13, -12); c.stroke();
++      c.strokeStyle = "#fff1a1"; c.lineWidth = 1.4; c.beginPath(); c.moveTo(13, -12); c.lineTo(18, -16); c.stroke();
++      if (aktiv) for (let i = 0; i < 5; i++) { const a = i * 1.2 + t * 8; c.beginPath(); c.moveTo(18, -16); c.lineTo(18 + Math.cos(a) * 7, -16 + Math.sin(a) * 7); c.stroke(); }
++    } else if (art === "akku" || art === "bohrer") {
++      c.rotate(-0.15); c.fillRect(-3, -8, 11, 7); c.fillRect(-3, -1, 4, 9); c.fillRect(8, -6, 8, 2);
++      c.strokeStyle = "rgba(245,226,156,.85)"; c.lineWidth = 1; if (aktiv) { c.beginPath(); c.moveTo(17, -7); c.lineTo(21, -9); c.moveTo(17, -4); c.lineTo(22, -3); c.stroke(); }
++    } else if (art === "pressluft") {
++      c.rotate(0.08 + schlag * 0.07); c.fillRect(-3, -15, 6, 21); c.fillRect(-9, -17, 18, 4); c.fillRect(-2, 6, 4, 16);
++      c.lineWidth = 2.2; c.beginPath(); c.moveTo(-3, -14); c.lineTo(-9, -23); c.lineTo(-15, -23); c.stroke();
++      if (aktiv) { c.strokeStyle = "#fff0b0"; c.lineWidth = 1; c.beginPath(); c.moveTo(-8, 22); c.lineTo(-13, 19); c.moveTo(6, 22); c.lineTo(11, 18); c.moveTo(0, 24); c.lineTo(0, 28); c.stroke(); }
++    } else if (art === "hochdruck") {
++      c.rotate(-0.18 + schlag * 0.12); c.fillRect(-5, -7, 13, 8); c.fillRect(-3, 1, 4, 8); c.fillRect(8, -5, 9, 3);
++      c.strokeStyle = "rgba(34,32,28,.92)"; c.lineWidth = 2; c.beginPath(); c.moveTo(-3, -6); c.lineTo(-9, -14); c.lineTo(-15, -14); c.stroke();
++      if (aktiv) { c.strokeStyle = "#fff1a1"; c.lineWidth = 1; c.beginPath(); c.moveTo(17, -4); c.lineTo(23, -6); c.moveTo(17, -1); c.lineTo(22, 1); c.stroke(); }
++    } else if (art === "schrauber") {
++      c.rotate(0.35 + schlag * 0.3); c.beginPath(); c.moveTo(0, 7); c.lineTo(0, -11); c.stroke(); c.beginPath(); c.arc(0, -12, 4, 0.25, TAU - 0.25); c.stroke();
++    } else if (art === "pinsel") {
++      c.rotate(-0.25 + schlag * 0.3); c.beginPath(); c.moveTo(0, 7); c.lineTo(0, -10); c.stroke(); c.fillRect(-4, -16, 8, 7); c.fillStyle = "#eed37b"; c.fillRect(-4, -16, 8, 3);
++    } else if (art === "massband") {
++      c.fillRect(-6, -6, 12, 10); c.strokeStyle = "#f0d777"; c.lineWidth = 2; c.beginPath(); c.moveTo(6, -2); c.lineTo(18 + Math.sin(t * 3) * 4, -2); c.stroke();
++    } else if (art === "kleber") {
++      c.rotate(-0.35); c.fillRect(-3, -10, 6, 14); c.fillRect(-2, -15, 4, 5); c.fillRect(-3, 4, 6, 3);
++    }
++    c.restore();
++  }
++}
+diff --git a/src/game/house.ts b/src/game/house.ts
+index f48fc11..a8378da 100644
+--- a/src/game/house.ts
++++ b/src/game/house.ts
+@@ -22,7 +22,7 @@ import { HandyAblauf, HANDY_TASCHE_SICHTBAR } from "./handy";
+ import { ABEND_BETT, ABEND_EINSCHLAFEN, ABEND_ZIEL, PROBE_WERTE, abendplan, abendTag, tagessekunde, gueltigeAbendwerte, type Abendplan, type AbendFortschritt } from "./abendzeiten";
+ import { haarstrich } from "./haarstrich";
+ import { abendWelt, ABEND_WURFHAND, BETT_HANDY, BettHandy, bettArm, bettHandgriff, handyAufDemKissen, pyjamaStoff, type BettBild, type Schlafanzug } from "./abendroutine";
+-import { istZahnschritt, ZAHN_MORGEN, ZAHN_PROBE, ZAHN_STAND, ZAHN_WEG, ZAHN_TAKTE, zahnbild, zahnfach, zahnHandobjekte, zahnWasser, LINSEN_ORT, zeichneLinse, zeichneLinsenDose, zeichneLinsenFlasche, type Zahnbild } from "./zahnpflege";
++import { istZahnschritt, ZAHN_MORGEN, ZAHN_PROBE, ZAHN_STAND, ZAHN_WEG, ZAHN_TAKTE, zahnbild, zahnStandX, zahnfach, zahnHandobjekte, zahnWasser, LINSEN_ORT, LINSEN_VIOLETT, zeichneLinse, zeichneLinsenDose, zeichneLinsenFlasche, type Zahnbild } from "./zahnpflege";
+ import { KOCH_ORTE, neuerKochStand, zeichneKochHand, zeichneKochSzene, type KochArt, type KochHand, type KochStand } from "./kochen";
+ import { WaschbeckenKlang } from "./audio/waschbecken";
+ import {
+@@ -30,7 +30,7 @@ import {
+   drawKanneKlein, drawKuehlOffen, drawMilch, drawMuell, drawPad, drawPadDose, drawSchrankRechts, drawSenseo,
+   drawTank, drawTasse, drawTassenSpuele, kuehlGriffPos, muellGriffPos, neuerKaffeeStand, schrankGriffPos, type KaffeeStand,
+ } from "./kaffee";
+-import { AORT, AutomatKlang, automatTakt, automatTasse, automatVibriert, drawAutomat, drawAutomatTasse, neuerAutomatStand, type AutomatStand } from "./kaffeeautomat";
++import { AORT, AUTOMAT_X, AutomatKlang, automatTakt, automatTasse, automatVibriert, drawAutomat, drawAutomatTasse, neuerAutomatStand, type AutomatStand } from "./kaffeeautomat";
+ import { DuschKlang } from "./audio/dusche";
+ import { augenZu, duschBild, duschProbeDauer, flascheAufAblage, type DuschBild } from "./duschprogramm";
+ import {
+@@ -112,7 +112,7 @@ import {
+ } from "./gruselhaus/kueche";
+ import { drawWetter, ladeWetter, tickWetter, waehleJahreszeit, waehleWetter, schalteZusatz, echtwetter, type WetterState } from "./wetter";
+ import { drawWetterStation, wetterStationHit, wetterStationLayout, type WetterBefehl, type WetterTreffer } from "./wetterstation";
+-import { drawKiesFeld, drawStein, steinAn, steinSlots, BETT_STEIN, EZ_BETT_STEIN, AUFSTEH_STEIN, EZ_AUFSTEH_STEIN, KAFFEE_STEIN, EZ_KAFFEE_STEIN, MORGENROUTINE_STEIN, ZAHN_STEIN, PFANNE_STEIN, TOPF_STEIN, PIZZA_STEIN, NIKOLAUS_STEIN, RAUM_STEINE, type SteinSlot } from "./steine";
++import { drawKiesFeld, drawStein, steinAn, steinSlots, BETT_STEIN, EZ_BETT_STEIN, AUFSTEH_STEIN, EZ_AUFSTEH_STEIN, KAFFEE_STEIN, EZ_KAFFEE_STEIN, MORGENROUTINE_STEIN, ZAHN_STEIN, PFANNE_STEIN, TOPF_STEIN, PIZZA_STEIN, NIKOLAUS_STEIN, TAG1_STEIN, RAUM_STEINE, type SteinSlot } from "./steine";
+ import {
+   drawRenovierungVorn, drawRenovierungWand, drawTapetenDreck, gamingTeile, renoRaumInfo,
+   renoAuftragsRaeume, tapetenDreckAnteil, tapezierTakt, TAPETE_NEU_AB,
+@@ -133,6 +133,7 @@ import { ruprechtBegleitung, zeichneRuprechtSpur } from "./ruprecht-begleitung";
+ import { zeichneRuprecht } from "./ruprecht-figur";
+ import { Postfrosch, POST_FENSTER, POST_TUER } from "./postfrosch";
+ import { drawGeschenkPaket } from "./lieferfrosch";
++import { Einzug, EINZUG_LEER_DAUER, EINZUG_LUNI_START, EINZUG_MOEBEL, EINZUG_SCHLUESSEL, einzugRundgang, type EinzugStand } from "./einzug";
+ import { loadJson, saveJson } from "./storage";
+ import { ladeSnapshot, speichereSnapshot, type HausSnapshot, type WeltId } from "./welten";
+ import {
+@@ -255,9 +256,6 @@ const PILE_MAX = 9;
+ /** So viele passen in die Schachtel */
+ const PACK_MAX = 23;
+ /** Sitzplatz, Beistelltisch und Gegenstände der Raucherecke */
+-/** Morgens: ab hier steht Luni mit dem Rücken zum Spieler (Ausspucken, Spülen, Mundwasser). */
+-const MORGEN_RUECKEN = new Set(["zSpucken", "zHahnAuf", "zHandWasser", "zHahnZu", "zMundNehmen", "zMundSpuelen", "zMundSpucken", "zMundZurueck"]);
+-
+ const ASH_STAND_X = 684;
+ const SIDE_X = ASH_STAND_X + 24;
+ const SIDE_TOP = FLOOR_Y[0] - 30;
+@@ -752,6 +750,10 @@ const KRANZRUF: Station = {
+   id: "stein_kranz", label: "Kranz", floor: 0, x: 76,
+   face: 1, state: "idle", expr: "happy", hits: [[63, 463, 26, 24]],
+ };
++const TAG1_RUF: Station = {
++  id: "stein_tag1", label: "Einzug · Tag 1", floor: 0, x: TAG1_STEIN.x,
++  face: 1, state: "idle", expr: "happy", hits: [TAG1_STEIN.hit],
++};
+ const NIKOLAUS_EMPFANG: Station = {
+   id: "nikolaus_empfang", label: "Nikolaus begrüßen", floor: 0, x: 791,
+   face: 1, state: "idle", expr: "happy", hits: [],
+@@ -3512,6 +3514,7 @@ function drawHouse(
+   raumReno: RenoStand | null = null,
+   /** Adventshaus vor der Senseo: der alte Kaffeeautomat wird dynamisch gezeichnet (nicht hier). */
+   alterAutomat = false,
++  leer = false,
+ ) {
+   const festlich = weihnacht && !gr;
+   const farben = WEIHNACHTS_FARBEN.moebel;
+@@ -3585,6 +3588,15 @@ function drawHouse(
+   else windowRect(c, sky, 330, 98, 56, 44, { mull: 2, kranz: weihnacht && !gr });
+   roundWindow(c, sky, 590, 104, 20, weihnacht && !gr);
+ 
++  if (leer) {
++    // Die Hülle bleibt: Türen, Treppen, Böden und Fenster sind da; alle Möbel fehlen.
++    haustuer(c, sky, 135, FE, false);
++    kellerTuer(c, 500, FE);
++    wcTuer(c, WC_DOOR_X, FO);
++    sideDoor(c, HR - 1, FK - 88, 88, door.open);
++    return;
++  }
++
+   /* ---- Erdgeschoss ---- */
+   if (festlich) weihnachtsLichtfleck(c, [HL, FO + SLAB, 250 - HL, FE - FO - SLAB], 163, FE - 2, 71, 45, 0.19);
+   haustuer(c, sky, 135, FE, festlich);
+@@ -4004,8 +4016,67 @@ export class House {
+ 
+   /* ------------------------ Adventshaus: Ausbau ------------------------- */
+ 
++  /** Einzug nur im Adventshaus; alte Spielstände bleiben eingerichtet. */
++  private einzug = new Einzug();
++  private einzugSpeicherT = 0;
++  private einzugTour: ReturnType<typeof einzugRundgang> | null = null;
++  private einzugKlickAt = -Infinity;
++  private get einzugLeer() { return this.welt === "adventshaus" && !!this.einzug?.leer; }
+   /** Freigeschaltete Schalter des Adventshauses (in anderen Welten leer). */
+   private ausbauSet: Set<string> = new Set();
++
++  private tag1Start() {
++    if (this.welt !== "adventshaus") return;
++    this.hover = TAG1_RUF; this.stationFokus = TAG1_RUF;
++    this.post.abbrechen();
++    this.laufendesBeenden();
++    this.asleep = false; this.sleepPhase = null; this.lieDown = false; this.bedWach = null;
++    this.lf = 1; this.lx = EINZUG_LUNI_START; this.lface = -1; this.activity = null; this.target = null; this.pending = null;
++    this.cur = null; this.path = []; this.chain = []; this.renoPose = null;
++    this.kranzAufTisch = false; this.kranzJob = null; this.luniTraegtPaket = false;
++    this.glassesInHand = false; this.glassesOn = true; this.handyOrt = "tasche";
++    this.einzug.start(); this.einzugSpeicherT = 0; this.einzugTour = einzugRundgang(0, SPEED); this.dirty = true;
++    saveJson(EINZUG_SCHLUESSEL, this.einzug.stand());
++    sfx.ui();
++    if (this.raf) this.draw();
++  }
++
++  private updateEinzug(dt: number) {
++    const vor = this.einzug.phase;
++    const vorherLeer = this.einzug.leer;
++    if (this.einzug.phase === "lauf") {
++      const k = this.einzug.tuerOffen("keller");
++      const s = this.einzug.tuerOffen("schleuse");
++      const d0 = this.doorOpen, s0 = this.cellarDoorV;
++      this.doorOpen += (k - this.doorOpen) * (1 - Math.exp(-12 * dt));
++      this.cellarDoorV += (s - this.cellarDoorV) * (1 - Math.exp(-12 * dt));
++      if (Math.abs(this.doorOpen - d0) > 0.002 || Math.abs(this.cellarDoorV - s0) > 0.002) this.dirty = true;
++    }
++    for (const art of this.einzug.tick(dt)) sfx.werkzeug(art);
++    // Die Einrichtung liegt schon unter der noch geschlossenen Plane, bevor sie hochgeht.
++    if (vorherLeer && !this.einzug.leer) this.dirty = true;
++    if (this.einzug.phase === "lauf" && this.einzug.t <= EINZUG_LEER_DAUER + 1e-6) {
++      const vorher = this.lx;
++      this.einzugTour = einzugRundgang(this.einzug.t, SPEED);
++      this.lf = 1; this.lx = this.einzugTour.x; this.lface = this.einzugTour.face;
++      if (this.einzugTour.moving) this.advanceWalk(Math.abs(this.lx - vorher));
++      this.dirty = true;
++    } else this.einzugTour = null;
++    if (this.einzug.phase === "geschenk" && vor === "lauf") {
++      this.dirty = true;
++      this.post.start(true);
++      this.kIntern_(() => this.command("haustuer"));
++      saveJson(EINZUG_SCHLUESSEL, this.einzug.stand());
++    }
++    if (this.einzug.phase === "geschenk" && this.kranzAufTisch) {
++      this.einzug.geschenkFertig();
++      saveJson(EINZUG_SCHLUESSEL, this.einzug.stand());
++    }
++    if (this.einzug.phase === "lauf" && this.einzug.t - this.einzugSpeicherT >= 1) {
++      this.einzugSpeicherT = this.einzug.t;
++      saveJson(EINZUG_SCHLUESSEL, this.einzug.stand());
++    }
++  }
+   /** Sichtbarkeitsmaske der 24 Deko-Stuecke (Index 0 = Tuerchen 1). */
+   private dekoMaske: boolean[] = [];
+   /** Vorschau-Stufe aus dem Hash ("#adventshaus/12"), null = echter Stand. */
+@@ -4358,6 +4429,7 @@ export class House {
+ 
+   /** Postfrosch-Start am 1. Advent 7 Minuten nach Spielstart; Erinnerungen 3/7/10 Minuten später. */
+   private updateAdventPost() {
++    if (this.welt === "adventshaus" && this.einzug.phase !== "fertig") return;
+     if (!this.istMuellWelt || !this.ersterAdvent) return;
+     const tag = muellTagNr(this.clock);
+     if (this.adventPostTag !== tag) { this.adventPostTag = tag; this.postVersuche = 0; this.postNaechster = -1; }
+@@ -4509,6 +4581,7 @@ export class House {
+   /** Stationen, die im Adventshaus erst mit ihrer Ausbaustufe nutzbar sind. */
+   private stationFrei(id: string): boolean {
+     if (this.welt !== "adventshaus") return true;
++    if (this.einzugLeer && EINZUG_MOEBEL.has(id)) return false;
+     const schalter = STATION_SCHALTER[id];
+     return !schalter || this.hat(schalter);
+   }
+@@ -4527,7 +4600,7 @@ export class House {
+       : sl.aktion === "morgen" ? MORGENROUTINE_RUF
+       : sl.aktion === "zaehne" ? ZAHNPUTZ_RUF
+       : sl.aktion === "kochPfanne" ? KOCH_PFANNE_RUF : sl.aktion === "kochTopf" ? KOCH_TOPF_RUF : sl.aktion === "kochPizza" ? KOCH_PIZZA_RUF
+-      : sl.aktion === "kranz" ? KRANZRUF : ({
++      : sl.aktion === "kranz" ? KRANZRUF : sl.aktion === "tag1" || sl.aktion === "einzug" ? TAG1_RUF : ({
+       id: `stein_${sl.art}`,
+       label: sl.label,
+       floor: 0,
+@@ -5115,6 +5188,8 @@ export class House {
+   private cabinetOpen = 0;
+   private brushInCab = true;
+   private brushInHand = false;
++  /** Zuletzt gezeichnete Rückenansicht von Luni (verhindert Gegenstände vor dem Rücken). */
++  private luniRuecken = false;
+   private luniBuf = document.createElement("canvas");
+   private silBuf = document.createElement("canvas");
+   /** zuletzt gezeichnete vordere Hand, für das getragene Modul */
+@@ -5252,7 +5327,25 @@ export class House {
+     this.steineSetzen();
+     // Jede Hauswelt stellt ausschließlich ihren eigenen Zustand wieder her.
+     this.clock = this.fixedClock ?? berlinNow();
+-    this.wiederherstellen(ladeSnapshot(this.welt));
++    const snapshot = ladeSnapshot(this.welt);
++    this.wiederherstellen(snapshot);
++    if (this.welt === "adventshaus") {
++      const stand = loadJson<EinzugStand>(EINZUG_SCHLUESSEL);
++      if (stand && this.einzug.wiederherstellen(stand)) {
++        if (this.einzug.kranz) this.kranzAufTisch = true;
++        if (this.einzug.phase === "geschenk") { this.post.start(true); this.kIntern_(() => this.command("haustuer")); }
++        if (this.einzug.phase === "lauf") {
++          this.einzugTour = this.einzug.t <= EINZUG_LEER_DAUER ? einzugRundgang(this.einzug.t, SPEED) : null;
++          this.lf = 1; this.lx = einzugRundgang(this.einzug.t, SPEED).x; this.lface = einzugRundgang(this.einzug.t, SPEED).face;
++          this.activity = null; this.target = null; this.pending = null; this.cur = null; this.path = [];
++        }
++      } else if (snapshot || this.fixedClock || this.ausbauVorschau !== null) {
++        this.einzug.fertig();
++      } else {
++        this.einzug.start(); this.einzugTour = einzugRundgang(0, SPEED); this.lf = 1; this.lx = EINZUG_LUNI_START; this.lface = -1;
++        saveJson(EINZUG_SCHLUESSEL, this.einzug.stand());
++      }
++    }
+     // Adventshaus: Ausbaustand aus dem Kalender laden, bevor irgendetwas zeichnet.
+     this.adventStandPruefen();
+     this.ausbauNeu();
+@@ -5283,6 +5376,7 @@ export class House {
+     document.addEventListener("visibilitychange", this.onVisibility);
+     window.addEventListener("pagehide", this.onPageHide);
+     this.canvas.addEventListener("pointerdown", this.onDown);
++    this.canvas.addEventListener("click", this.onEinzugClick);
+     this.canvas.addEventListener("pointermove", this.onMove);
+     this.canvas.addEventListener("pointerleave", this.onLeave);
+     this.canvas.addEventListener("pointerup", this.onUp);
+@@ -5292,6 +5386,7 @@ export class House {
+   }
+ 
+   destroy() {
++    if (this.welt === "adventshaus" && this.einzug.phase !== "bereit") saveJson(EINZUG_SCHLUESSEL, this.einzug.stand());
+     this.hahnKlang.stop();
+     this.kuechenHahn.stop();
+     this.senseoKlang.stop();
+@@ -5322,6 +5417,7 @@ export class House {
+     window.removeEventListener("keydown", this.onKey);
+     document.removeEventListener("visibilitychange", this.onVisibility);
+     this.canvas.removeEventListener("pointerdown", this.onDown);
++    this.canvas.removeEventListener("click", this.onEinzugClick);
+     this.canvas.removeEventListener("pointermove", this.onMove);
+     this.canvas.removeEventListener("pointerleave", this.onLeave);
+     this.canvas.removeEventListener("pointerup", this.onUp);
+@@ -5370,11 +5466,21 @@ export class House {
+ 
+   /* ------------------------------ Eingabe -------------------------------- */
+ 
+-  private toWorld(e: PointerEvent): Pt {
++  private toWorld(e: Pick<MouseEvent, "clientX" | "clientY">): Pt {
+     const r = this.canvas.getBoundingClientRect();
+     return [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H];
+   }
+ 
++  /** Maus/Touch/Zeiger plus synthetische Klicks: jeder Weg startet denselben Einzug. */
++  private onEinzugClick = (e: MouseEvent) => {
++    if (this.welt !== "adventshaus" || this.tvZoom || this.adventFullscreen || this.ufoOffen) return;
++    const [x, y] = this.toWorld(e), [sx, sy, sw, sh] = TAG1_STEIN.hit;
++    if (x < sx || x > sx + sw || y < sy || y > sy + sh) return;
++    const jetzt = performance.now();
++    if (jetzt - this.einzugKlickAt < 350) return;
++    this.einzugKlickAt = jetzt; sfx.ensure(); this.tag1Start(); e.preventDefault();
++  };
++
+   /* ----------------------- Speichern je Hauswelt ------------------------ */
+ 
+   private schnappschuss(): HausSnapshot {
+@@ -5531,11 +5637,16 @@ export class House {
+ 
+   /** Wechselstein unter dem Zeiger (nur die Steine der eigenen Welt). */
+   private steinUnter(x: number, y: number): Station | null {
++    if (this.welt === "adventshaus") {
++      const [sx, sy, sw, sh] = TAG1_STEIN.hit;
++      if (x >= sx && x <= sx + sw && y >= sy && y <= sy + sh) return TAG1_RUF;
++    }
+     const sl = steinAn(this.steine, x, y);
+     return sl ? this.steinStationen[this.steine.indexOf(sl)] : null;
+   }
+ 
+   private steinWechsel(st: Station) {
++    if (st.id === TAG1_RUF.id) { this.tag1Start(); return; }
+     const sl = this.steine[this.steinStationen.indexOf(st)];
+     if (!sl) return;
+     if (sl.aktion === "abend") { this.command(BETTRUF.id); return; }
+@@ -5558,6 +5669,7 @@ export class House {
+       }
+       return;
+     }
++    if (sl.aktion === "tag1" || sl.aktion === "einzug") { this.tag1Start(); return; }
+     if (sl.aktion === "kranz") {
+       // Der Kranz löst die Postfrosch-Zustellung aus.
+       if (!this.post.aktiv) { sfx.ui(); this.post.start(); }
+@@ -5651,9 +5763,15 @@ export class House {
+       this.luniTraegtPaket = anTuer;
+       if (anTuer) this.kranzJob = { phase: "weg", t: 0, x: COUCHTISCH.x + COUCHTISCH.w / 2 };
+     }
+-    if (!anTuer || ev.luniFrei) this.luniTraegtPaket = false;
++    const einzugGeschenk = this.welt === "adventshaus" && this.einzug.phase === "geschenk" && this.kranzJob?.phase === "weg";
++    if ((!anTuer || ev.luniFrei) && !einzugGeschenk) this.luniTraegtPaket = false;
+     if (ev.luniFrei && anTuer) {
+       this.activity = null; this.target = null;
++      if (einzugGeschenk) {
++        this.luniTraegtPaket = true;
++        this.kIntern_(() => this.command({ id: "kranz_tisch", label: "Paket auf den Tisch", floor: 1,
++          x: COUCHTISCH.x + COUCHTISCH.w / 2, face: 1, state: "idle", expr: "happy", hits: [] }));
++      }
+     }
+     // Ab und zu stößt Luni beim Vorbeigehen mit dem Knie an den Glastisch
+     this.stossPause = Math.max(0, this.stossPause - dt);
+@@ -5742,6 +5860,10 @@ export class House {
+     this.stationFokus = null;
+     sfx.ensure();
+     const [x, y] = this.toWorld(e);
++    if (this.welt === "adventshaus" && !this.tvZoom && !this.adventFullscreen && !this.ufoOffen) {
++      const [sx, sy, sw, sh] = TAG1_STEIN.hit;
++      if (x >= sx && x <= sx + sw && y >= sy && y <= sy + sh) { this.einzugKlickAt = performance.now(); this.tag1Start(); return; }
++    }
+     // UFO oben rechts: Overlay mit den Patch-Dateien der aktuellen Sitzung
+     if (this.ufoOffen) {
+       const z = ufoZeileBei(x, y, PATCH_EINTRAEGE.length);
+@@ -5811,6 +5933,10 @@ export class House {
+     if (e.pointerType === "touch") return;
+     this.stationFokus = null;
+     const [x, y] = this.toWorld(e);
++    if (this.welt === "adventshaus" && !this.tvZoom && !this.adventFullscreen && !this.ufoOffen) {
++      const [sx, sy, sw, sh] = TAG1_STEIN.hit;
++      if (x >= sx && x <= sx + sw && y >= sy && y <= sy + sh) { this.hover = TAG1_RUF; this.canvas.style.cursor = "pointer"; return; }
++    }
+     if (this.adventFullscreen) {
+       this.hover = null;
+       if (this.adventZoomT >= 0.9) {
+@@ -5882,6 +6008,8 @@ export class House {
+    */
+   command(request: LuniCommand) {
+     const id = typeof request === "string" ? request : request.id;
++    if (id === TAG1_RUF.id || id === "stein_einzug" || id === "einzug") { this.tag1Start(); return; }
++    if (this.welt === "adventshaus" && this.einzug.aktiv && !this.kIntern) return;
+     // Herkunft des Befehls: Spieler = er kümmert sich um die Türen, sonst sie selbst.
+     this.tuerAuftrag = this.nutzerEingabe && !this.kIntern;
+     const raumAuftrag = RAUM_STATION_ID[id];
+@@ -7281,6 +7409,7 @@ export class House {
+     this.kaemmT = null;
+     this.linsen = neuerLinsenStand();
+     this.koch = neuerKochStand();
++    this.hahnKlang.stop();
+     if (this.brushInHand && !this.abendAktiv) { this.brushInHand = false; this.brushInCab = true; }
+     this.wardrobeOpen = 0;
+   }
+@@ -7337,6 +7466,11 @@ export class House {
+       case "kranz":
+         this.command(KRANZRUF.id);
+         return true;
++      case "tag1":
++      case "einzug":
++        if (this.welt !== "adventshaus") return false;
++        this.tag1Start();
++        return true;
+       case "weste":
+         // Die Weste aus der Morgenkette einzeln: Termin starten, sie geht zum Schrank.
+         this.westeAn = false;
+@@ -7375,6 +7509,10 @@ export class House {
+ 
+   private update(dt: number, roomDt = dt, live = false) {
+     this.elapsed += dt;
++    if (this.welt === "adventshaus") {
++      this.updateEinzug(dt);
++      if (this.einzug.aktiv) return;
++    }
+     // Mit der Kleidung vor der Dusche (Handtuch, nackt) kommen auch die Socken aus.
+     if (this.outfit !== "dressed") this.sockenAn = false;
+     // Steht sie still und hat nichts mehr vor, ist der Spieler-Auftrag erledigt: ab jetzt gilt wieder ihre eigene Türlogik.
+@@ -7396,6 +7534,9 @@ export class House {
+     this.updateMuell(dt);
+     this.updateAdventPost();
+     this.updateKranz(dt);
++    if (this.welt === "adventshaus" && this.einzug.phase === "geschenk" && this.kranzAufTisch) {
++      this.einzug.geschenkFertig(); saveJson(EINZUG_SCHLUESSEL, this.einzug.stand());
++    }
+     if (this.istNormalHaus) updateLavaLampe(this.lavaLampe, dt);
+     if (this.welt === "gruesel" && GRUSELRAEUME.kueche) {
+       this.kessel.update(dt);
+@@ -7451,8 +7592,10 @@ export class House {
+     if (this.clockT >= 1 || this.bucket < 0) {
+       this.clockT = 0;
+       this.clock = this.fixedClock ?? berlinNow();
+-      this.abendPruefen();
+-      this.tagesPruefen();
++      if (!(this.welt === "adventshaus" && this.einzug.phase === "geschenk")) {
++        this.abendPruefen();
++        this.tagesPruefen();
++      }
+       if (this.postWelt && !this.tvZoom && !this.adventFullscreen && this.nikolaus.kalender(this.clock)) {
+         saveJson(this.nikolausSchluessel, this.nikolaus.stand());
+       }
+@@ -7475,7 +7618,10 @@ export class House {
+       this.wcOpenFinal = this.wcOpen;
+       this.dirty = true;
+     }
+-    this.doorOpen += ((this.doorWant ? 1 : 0) - this.doorOpen) * (1 - Math.exp(-9 * dt));
++    const kellerTuerWunsch = this.doorWant || (this.istNormalHaus && this.hunde.brauchtKellertuer());
++    const doorVorher = this.doorOpen;
++    this.doorOpen += ((kellerTuerWunsch ? 1 : 0) - this.doorOpen) * (1 - Math.exp(-9 * dt));
++    if (Math.abs(this.doorOpen - doorVorher) > 0.002) this.dirty = true;
+     this.musikDoor += (this.musikDoorWant - this.musikDoor) * (1 - Math.exp(-9 * dt));
+     for (const i of [0, 1] as const) this.vorhang[i] += (this.vorhangWant[i] - this.vorhang[i]) * (1 - Math.exp(-5 * dt));
+     const gd = Math.round(this.gardenDoor * 40) / 40;
+@@ -7681,6 +7827,8 @@ export class House {
+   private hundWegT = 0;
+   /** Läuft gerade die Rufe-Sequenz? */
+   private hundeRufenAktiv = false;
++  /** Welchen Ort Luni vor dem Hunderufen ansteuerte: wird danach nachgeholt. */
++  private hundeDanach: LuniCommand | null = null;
+ 
+   /** Luni merkt, dass ein Hund fehlt: aufstehen, zur Tür, rufen, Richtung Schleuse zeigen. */
+   private updateWeggelaufeneHunde(dt: number) {
+@@ -7746,8 +7894,17 @@ export class House {
+       { was: "hundeBeobachten", dauer: () => (anzahl > 1 ? 3.4 : 2.4),
+         pose: () => stehen(null, -1, null, "happy") },
+     ];
++    // Den gerade laufenden Wunsch merken (z. B. angeklickter Stuhl): das Rufen
++    // hat Vorrang, danach holt Luni ihn nach statt an der Gartentür stehen zu bleiben.
++    const vorher = this.pending ?? this.target ?? this.activity;
++    this.hundeDanach = vorher && vorher.id !== "kweg" ? vorher.id : null;
+     this.kAblaufStarten(schritte, false);
+-    this.kNachher = () => { this.hundeRufenAktiv = false; };
++    this.kNachher = () => {
++      this.hundeRufenAktiv = false;
++      const danach = this.hundeDanach;
++      this.hundeDanach = null;
++      if (danach) this.kIntern_(() => this.command(danach));
++    };
+   }
+ 
+   /** Raucherecke, Zigaretten drehen, Tür aufmachen, Befehlskette */
+@@ -7769,16 +7926,15 @@ export class House {
+         gardenDoor: this.gardenDoor,
+         gardenWant: this.gardenWant,
+         cellarDoor: this.cellarDoorV,
++        stairDoor: this.doorOpen,
+         smoke: this.smoke,
+         schlechtesWetter: schlecht,
+         luniRauchen: raucht,
+         rauchNeu,
+         onWuff: (tief) => sfx.wuff(tief),
+-        // Kaffeeautomat: solange er Lärm macht, rennen die Hunde bellend hin.
+-        automatAn: this.automatHaus
+-          ? this.automat.phase === "heizen" || this.automat.phase === "kaffee" || this.automat.phase === "milch"
+-          : this.kaffee.laeuft,
+-        automatOrt: { floor: 1, x: this.automatHaus ? KSTAND.maschine : 674 },
++        // Kaffeeautomat: erst wenn er vibriert, fangen die Hunde an zu bellen und rennen hin.
++        automatAn: this.automatHaus ? automatVibriert(this.automat) : this.kaffee.laeuft,
++        automatOrt: { floor: 1, x: this.automatHaus ? AUTOMAT_X + 9 : 672 },
+         oeffneTuer: (art) => {
+           const offen = art === "garten" ? this.gardenWant : this.cellarDoorWant;
+           if (offen > 0.5) return;
+@@ -9129,10 +9285,11 @@ export class House {
+       this.weihnachtsdeko,
+       this.raumReno,
+       this.automatHaus,
++      this.einzugLeer,
+     );
+     this.bgc.restore();
+     // Adventshaus: Die 24 Deko-Stuecke wachsen mit den Tuerchen in den Hintergrund.
+-    if (this.welt === "adventshaus") drawDeko(this.bgc, this.dekoMaske, this.elapsed);
++    if (this.welt === "adventshaus" && !this.einzugLeer) drawDeko(this.bgc, this.dekoMaske, this.elapsed);
+     // Raum 02 wird als eigene Canvas-Szene über die frühere Musikzimmerfläche
+     // gemalt. Der Bereich beginnt hinter der Trennwand; kein Nachbarraum ändert sich.
+     if (this.welt === "gruesel" && GRUSELRAEUME.musikzimmer) {
+@@ -9141,7 +9298,8 @@ export class House {
+     // Linkes 6-Platz-Kiesfeld (im normalen Haus und im Adventshaus).
+     drawKiesFeld(this.bgc);
+     // Wechselsteine: jede Welt zeigt die Steine der anderen Welten.
+-    for (const sl of this.steine) drawStein(this.bgc, sl.art, 0, sl.x, sl.y);
++    // Der Einzug-Stein wird vorn gezeichnet, damit keine Haus- oder Planeebene ihn verdeckt.
++    for (const sl of this.steine) if (sl.art !== "tag1") drawStein(this.bgc, sl.art, 0, sl.x, sl.y);
+ 
+     // Licht: Multiplikationsebene (Dunkelheit) + additive Wärme
+     const night = this.night;
+@@ -9158,7 +9316,7 @@ export class House {
+     m.globalCompositeOperation = "lighter";
+     a.globalCompositeOperation = "lighter";
+     const str = clamp((night - 0.12) / 0.5, 0, 1);
+-    if (str > 0) {
++    if (str > 0 && !this.einzugLeer) {
+       for (const l of LAMPS) {
+         if (weihnacht && l.x === 302 && l.y === 372) continue; // Die Stehlampe ist dem Baum gewichen.
+         // Im Gruselhaus ist die Kuechenzeile entfernt; dort gibt es an
+@@ -9191,7 +9349,7 @@ export class House {
+     // Hexenküche: Kerze und Fackel sind die einzigen Lichtquellen dort.
+     if (str > 0 && this.welt === "gruesel" && GRUSELRAEUME.kueche) kuecheLichtpools(m, a, str);
+     // Adventshaus: warme Scheine der freigeschalteten Deko auf die Lichtebene.
+-    if (this.welt === "adventshaus") drawDekoLicht(a, this.dekoMaske, this.elapsed);
++    if (this.welt === "adventshaus" && !this.einzugLeer) drawDekoLicht(a, this.dekoMaske, this.elapsed);
+     m.globalCompositeOperation = "source-over";
+     a.globalCompositeOperation = "source-over";
+     if (this.musikzimmer) {
+@@ -9370,7 +9528,7 @@ export class House {
+     }
+     // Lichtbogen mittig auf der Fensterbank des Gaming-Zimmers (x=336 -> Mitte 358, y0=142) + Lavalampe auf dem Spieleregal.
+     // Tagsüber dezenter Schein (0.22), mit zunehmender Dunkelheit bis 1.0 warme Abend-/Nachtwirkung.
+-    if (this.istNormalHaus && this.welt !== "gruesel") {
++    if (this.istNormalHaus && this.welt !== "gruesel" && !this.einzugLeer) {
+       drawLavaLampe(ctx, 505, 126, this.lavaLampe);
+     }
+     const heute = this.clock.year * 512 + this.clock.month * 32 + this.clock.day;
+@@ -9379,14 +9537,13 @@ export class House {
+       this.kranzKerzen = adventsSonntage(Date.UTC(this.clock.year, this.clock.month - 1, this.clock.day, 12));
+     }
+     const adventSonntage = this.kranzKerzen;
+-    if (this.postWelt) wohnzimmerKranzlicht(ctx, COUCHTISCH.x, FE - COUCHTISCH.h, COUCHTISCH.w, this.elapsed, adventSonntage);
++    if (this.postWelt && !this.einzugLeer) wohnzimmerKranzlicht(ctx, COUCHTISCH.x, FE - COUCHTISCH.h, COUCHTISCH.w, this.elapsed, adventSonntage);
+     if (weihnacht) weihnachtsKerzenflammen(ctx, FE, FO, FK, this.elapsed, adventSonntage);
+ 
+     if (this.istNormalHaus && this.kerzenAn && this.weihnachtsdeko) kerzenSchein(ctx, 336, FD, 0.2 + 0.8 * this.night);
+     this.drawKellerDoor(ctx);
+     cellarDoor(ctx, 590, FK - 80, 80, this.cellarDoorV);
+-    this.drawScreens(ctx);
+-    this.drawTvButton(ctx);
++    if (!this.einzugLeer) { this.drawScreens(ctx); this.drawTvButton(ctx); }
+     // Eingestecktes Modul sitzt in der Konsole, Luni geht davor vorbei.
+     if (this.golInserted && this.golPhase !== "insert") golCartridge(ctx, 446, 167, 6, 11);
+     if (this.flauschiAktiv && this.flauschiPhase !== "insert") drawFlauschiHuelle(ctx, 456, 168, 6, 11, this.elapsed);
+@@ -9400,25 +9557,27 @@ export class House {
+       drawSchlafzimmerEffects(ctx, this.elapsed, FLOOR_Y[2], { swing: this.leuchterW, blink: this.fledermausBlink });
+     }
+     if (this.gruselBad) drawBioBadBefore(ctx, this.bioFx());
+-    this.drawSax(ctx);
+-    this.drawStereo(ctx);
+-    this.drawCigPile(ctx);
+-    ashBucket(ctx, BUCKET_X, FK, this.bucketButts);
+-    this.drawAshtrayTray(ctx);
+-    // Zigarette im Aschenbecher liegt AUF der Platte: Luni geht davor vorbei
+-    // und verdeckt sie wie jedes andere Objekt auf dem Tisch.
+-    this.drawAshtrayButt(ctx);
++    if (!this.einzugLeer) {
++      this.drawSax(ctx);
++      this.drawStereo(ctx);
++      this.drawCigPile(ctx);
++      ashBucket(ctx, BUCKET_X, FK, this.bucketButts);
++      this.drawAshtrayTray(ctx);
++      // Zigarette im Aschenbecher liegt AUF der Platte: Luni geht davor vorbei
++      // und verdeckt sie wie jedes andere Objekt auf dem Tisch.
++      this.drawAshtrayButt(ctx);
++    }
+     if (this.welt === "gruesel" && GRUSELRAEUME.schlafzimmer) {
+       drawGothicWardrobeOpen(ctx, 434, FLOOR_Y[2], this.wardrobeOpen, this.outfit !== "dressed" || this.towelOnRod);
+-    } else {
++    } else if (!this.einzugLeer) {
+       drawWardrobeOpen(ctx, 434, FLOOR_Y[2], this.wardrobeOpen, this.outfit !== "dressed" || this.towelOnRod,
+         weihnacht ? WEIHNACHTS_FARBEN.holz : undefined);
+     }
+-    if (this.glassesInSink) glassesObj(ctx, SINK_DROP[0], SINK_DROP[1], 0.12, 0.45);
++    if (this.glassesInSink && !this.einzugLeer) glassesObj(ctx, SINK_DROP[0], SINK_DROP[1], 0.12, 0.45);
+     if (this.gruselSarg) this.drawBedToss(ctx);
+     const zahn = this.zahnpflegeBild();
+     if (this.gruselBad) drawLabLockerOpen(ctx, this.cabinetOpen, this.brushInCab);
+-    else drawCabinetOpen(ctx, this.cabinetOpen, this.brushInCab, zahn ?? null, this.glassesInCab && this.cabinetOpen > 0.5, { dose: this.linsen.dose === "schrank", flasche: this.linsen.flasche === "schrank" });
++    else if (!this.einzugLeer) drawCabinetOpen(ctx, this.cabinetOpen, this.brushInCab, zahn ?? null, this.glassesInCab && this.cabinetOpen > 0.5, { dose: this.linsen.dose === "schrank", flasche: this.linsen.flasche === "schrank" });
+     if (zahn) zahnWasser(ctx, SINK_X, FO, zahn);
+     // Auch der animierte Ofen steht hinter Luni, nicht vor ihrem Laufweg.
+     if (this.welt === "gruesel" && GRUSELRAEUME.kueche) this.drawHexenofen(ctx);
+@@ -9430,19 +9589,19 @@ export class House {
+   this.drawKellerVorRauch(ctx);
+   this.drawRauchRaum(ctx);
+   // Osterei: der Datenkoffer steht hinter Luni, nicht vor ihrem Laufweg.
+-  this.drawKoffer(ctx);
++  if (!this.einzugLeer) this.drawKoffer(ctx);
+   // Unten im Keller gelagerte Müllsäcke (bis zum nächsten Dienstag).
+-  if (this.istMuellWelt && this.muellSaecke > 0) drawKellerMuellsaecke(ctx, this.muellSaecke, FK);
++  if (this.istMuellWelt && this.muellSaecke > 0 && !this.einzugLeer) drawKellerMuellsaecke(ctx, this.muellSaecke, FK);
+   // Hundenäpfe am Küchenboden und der Teller beim Essen vor dem Fernseher.
+-  this.drawNaepfe(ctx);
++  if (!this.einzugLeer) this.drawNaepfe(ctx);
+   // Senseo, offene Schranktüren, Kühlschrank, Tassen.
+-  this.drawKueche(ctx);
++  if (!this.einzugLeer) this.drawKueche(ctx);
+   // Rauch in oberen Räumen (falls Luni mit brennender Zigarette dort ist/war)
+   this.drawObenRauch(ctx);
+-  if (this.bettRendered) drawBedFront(ctx, 282, FO, weihnacht);
+-  if (this.handyAmKissen) handyAufDemKissen(ctx);
+-  if (this.handyOrt === "nachttisch") drawHandyAufTisch(ctx, 416, FLOOR_Y[2] - 26, this.handyDisplayT > 0);
+-   this.drawRaumDreck(ctx);
++  if (this.bettRendered && !this.einzugLeer) drawBedFront(ctx, 282, FO, weihnacht);
++  if (this.handyAmKissen && !this.einzugLeer) handyAufDemKissen(ctx);
++  if (this.handyOrt === "nachttisch" && !this.einzugLeer) drawHandyAufTisch(ctx, 416, FLOOR_Y[2] - 26, this.handyDisplayT > 0);
++   if (!this.einzugLeer) this.drawRaumDreck(ctx);
+    if (this.kranzAufTisch) drawKranzAufTisch(ctx, COUCHTISCH.x + COUCHTISCH.w / 2, FE - COUCHTISCH.h - 2, this.elapsed);
+    if (this.kranzJob?.phase === "auspacken") {
+      drawKranzPaket(ctx, this.kranzJob.x, FE - COUCHTISCH.h - 2, clamp(this.kranzJob.t / 12, 0, 1), this.elapsed);
+@@ -9461,7 +9620,7 @@ export class House {
+     this.drawGlassesRest(ctx);
+     // Odin & Apollo: nach den Möbeln der Ebene – sie laufen davor und dürfen
+     // nicht hinter Bettpfosten, Decke oder Vorderkante verschwinden.
+-    if (this.istNormalHaus) this.hunde.draw(ctx);
++    if (this.istNormalHaus && !this.einzugLeer) this.hunde.draw(ctx);
+     // Postzustellung (vor der Lichtschicht – nachts abgedunkelt)
+     this.zeichnePost(ctx);
+     if (this.gruselBad) {
+@@ -9488,7 +9647,7 @@ export class House {
+     }, nah);
+   }
+   // Auch nach dem Lichtpuffer bleibt der Staender vor Luni sichtbar.
+-  if (this.istNormalHaus) micStand(ctx, MIC_STAND_X, FD);
++  if (this.istNormalHaus && !this.einzugLeer) micStand(ctx, MIC_STAND_X, FD);
+   if (this.night > 0.03) {
+       ctx.save();
+       ctx.setTransform(1, 0, 0, 1, 0, 0);
+@@ -9522,9 +9681,15 @@ export class House {
+     if (this.welt === "gruesel" && GRUSELRAEUME.kueche) this.drawKesselEffekte(ctx);
+ 
+ 
++    // Einzug: Plane über dem Haus, Wagen und Frösche bleiben sichtbar; die Steine bleiben frei.
++    if (this.welt === "adventshaus") {
++      this.einzug.drawPlane(ctx);
++      this.einzug.drawAussen(ctx, this.sky, this.festlich);
++    }
+     // Klingel-Sprechblase und Scheinwerfer liegen über der Lichtschicht
+     if (this.postWelt) this.post.drawOverlay(ctx, this.night);
+     drawWetterStation(ctx, this.wetter, this.wetterAdd, this.wetterHover, this.wetterOffen, this.wetterSichtbar);
++    if (this.welt === "adventshaus") drawStein(ctx, "tag1", this.elapsed, TAG1_STEIN.x, TAG1_STEIN.y);
+     if (this.festlich) {
+       drawWeihnachtsschlitten(ctx, this.elapsed, this.ufoOffen, this.ufoOffen ? this.ufoZeile : -1, PATCH_EINTRAEGE, this.ufoHover);
+     } else {
+@@ -11269,7 +11434,8 @@ export class House {
+       e.preventDefault();
+       if (e.repeat) return;
+       sfx.ensure();
+-      if (this.steinStationen.includes(this.stationFokus)) this.steinWechsel(this.stationFokus);
++      if (this.stationFokus.id === TAG1_RUF.id) this.tag1Start();
++      else if (this.steinStationen.includes(this.stationFokus)) this.steinWechsel(this.stationFokus);
+       else this.command(this.stationFokus.id);
+     } else if (e.code === "Escape" && this.stationFokus) {
+       this.stationFokus = null;
+@@ -11789,6 +11955,7 @@ export class House {
+     if (this.activity?.id === "kweg") this.activity = null;
+     if (this.glassesInHand && this.bedPhase !== "toss") { this.glassesInHand = false; this.glassesOn = true; }
+     this.kNachher = null;
++    this.hundeDanach = null; // Spielerwahl hat Vorrang: nichts mehr nachholen
+     this.kAblauf = null;
+     this.kTuerSicher = false;
+     // Unterbrochener Socken-Ablauf: Schrank zu, nichts mehr in der Hand; die Socken folgen später.
+@@ -12690,7 +12857,7 @@ export class House {
+       while (sekunden > 1e-8 && this.abendAktiv) {
+         const ph = this.shPhase, einstieg = this.bedEinstieg;
+         const dauer = ph ? this.shDauer(ph) : undefined;
+-        const geht = (ph && dauer === undefined) || einstieg === "anfahrt";
++        const geht = (ph && (dauer === undefined || (istZahnschritt(ph) && (!!this.cur || !!this.pending || this.path.length > 0)))) || einstieg === "anfahrt";
+         let bis = .05;
+         if (!geht) {
+           if (dauer !== undefined) bis = dauer - this.shT;
+@@ -12746,7 +12913,7 @@ export class House {
+     this.glassesOn = s.brilleAn; this.glassesInHand = s.brilleHand; this.glassesInSink = s.becken; this.glassesFly = s.flug;
+     if (bad) {
+       this.shPhase = ph; this.shT = Math.min(s.sek, this.shDauer(ph) ?? 0);
+-      if (SH_STAND[ph]) this.goTo(this.shStation(ph));
++      if (istZahnschritt(ph) || SH_STAND[ph]) this.goTo(this.shStation(ph));
+       return;
+     }
+     this.bedKleidungAn = this.outfit; this.bedPyjama = pyjamaStoff(this.pyjama, this.clock, this.welt);
+@@ -12777,7 +12944,7 @@ export class House {
+   private zahnpflegeBild() {
+     if (this.zahnMorgen) {
+       const { ph, t, dauer } = this.zahnMorgen;
+-      return zahnbild(ph as never, t, SINK_X, FO, dauer, MORGEN_RUECKEN.has(ph) ? 1 : 0);
++      return zahnbild(ph as never, t, SINK_X, FO, dauer);
+     }
+     if (!this.abendAktiv) return null;
+     if (this.shPhase === "zZumBecken" || this.shPhase === "zZumBecher") {
+@@ -12788,7 +12955,25 @@ export class House {
+     return istZahnschritt(this.shPhase) ? zahnbild(this.shPhase, this.shT, SINK_X, FO, this.shDauer(this.shPhase)) : null;
+   }
+ 
++  /** Putz-, Wasser-, Spül- und Spuckgeräusche eines Zahnschritts fortschalten. */
++  private zahnTonTick(ph: string, vorher: number, jetzt: number, dur: number, sichtbar: boolean) {
++    if (!istZahnschritt(ph) || !sichtbar) return;
++    const z = zahnbild(ph, jetzt, SINK_X, FO, dur);
++    this.hahnKlang.fluss(z.fluss, sfx.peekSharedAudio());
++    if (ph === "zPutzen") {
++      const alt = zahnbild(ph, vorher, SINK_X, FO, dur);
++      if (z.putzt && z.strich !== alt.strich) sfx.zahnpflege("putzen", z.strich % 2 === 1);
++      if (z.spuelt && Math.floor(vorher * 4.5) !== Math.floor(jetzt * 4.5)) sfx.zahnpflege("gurgeln");
++      if (z.spuckt !== alt.spuckt) sfx.zahnpflege("spucken");
++    }
++    if ((ph === "zGurgeln" || ph === "zMundSpuelen") && Math.floor(vorher * 4.5) !== Math.floor(jetzt * 4.5)) sfx.zahnpflege("gurgeln");
++    if ((ph === "zSpucken" || ph === "zMundSpucken") && vorher / dur < .38 && jetzt / dur >= .38) sfx.zahnpflege("spucken");
++  }
++
+   private shStation(phase: ShPhase): Station {
++    if (istZahnschritt(phase)) {
++      return { id: `sh_${phase}`, label: "", floor: 2, x: zahnStandX(phase, SINK_X), face: 1, state: "idle", expr: "happy", hits: [] };
++    }
+     const st = (this.gruselBad && DEKON_STAND[phase]) || SH_STAND[phase];
+     return { id: `sh_${phase}`, label: "", floor: 2, x: st.x, face: st.face, state: "idle", expr: "happy", hits: [] };
+   }
+@@ -12808,7 +12993,7 @@ export class House {
+     this.shT = 0;
+     if (phase === "bBrush") this.buerstGang++;
+     if (phase === "pressPanel" && this.gruselBad) this.bioFlashed = false;
+-    if (SH_STAND[phase] || (this.gruselBad && DEKON_STAND[phase])) this.goTo(this.shStation(phase));
++    if (istZahnschritt(phase) || SH_STAND[phase] || (this.gruselBad && DEKON_STAND[phase])) this.goTo(this.shStation(phase));
+     if (phase === "stepOut") this.wet = 1;
+   }
+ 
+@@ -12884,24 +13069,14 @@ export class House {
+       }
+       return;
+     }
++    if (istZahnschritt(ph) && (this.cur || this.pending || this.path.length)) return;
+     const vorher = this.shT;
+     this.shT += dt;
+     const p = clamp(this.shT / dur, 0, 1);
+     const e = p * p * (3 - 2 * p);
+     if (istZahnschritt(ph) && this.abendAktiv) {
+-      const z = zahnbild(ph, this.shT, SINK_X, FO, dur);
+       const sichtbar = !this.abendStill && (typeof document === "undefined" || document.visibilityState !== "hidden");
+-      if (sichtbar) {
+-        this.hahnKlang.fluss(z.fluss, sfx.peekSharedAudio());
+-        if (ph === "zPutzen") {
+-          // Die Geräusche folgen dem Putzprogramm: jeder Bürstenstrich und das Zwischenspucken.
+-          const alt = zahnbild(ph, vorher, SINK_X, FO, dur);
+-          if (z.putzt && z.strich !== alt.strich) sfx.zahnpflege("putzen", z.strich % 2 === 1);
+-          if (z.spuckt !== alt.spuckt) sfx.zahnpflege("spucken");
+-        }
+-        if (ph === "zGurgeln" && Math.floor(vorher * 4.5) !== Math.floor(this.shT * 4.5)) sfx.zahnpflege("gurgeln");
+-        if (ph === "zSpucken" && vorher / dur < .38 && p >= .38) sfx.zahnpflege("spucken");
+-      }
++      this.zahnTonTick(ph, vorher, this.shT, dur, sichtbar);
+     }
+     switch (ph) {
+       case "openWardrobe":
+@@ -13167,7 +13342,7 @@ export class House {
+       case "kClose":
+       case "bTake":
+       case "bPut":
+-        return { state: "reachUp", face: 1, phase: p, back: false };
++        return { state: "reachUp", face: 1, phase: p, back: !this.gruselBad };
+       case "bBend":
+         return { state: this.gruselBad ? "labBend" : "bend", face: 1, phase: p, back: false };
+       case "bBrush":
+@@ -13955,7 +14130,7 @@ export class House {
+   /* ------------------ Morgens: Socken holen und anziehen ------------------ */
+ 
+   /** Ab diesen Schritten steht sie am Becken statt am Schrank. */
+-  private static readonly AM_BECKEN = new Set(["zPutzen", "zGurgeln", "zSpucken", "zHahnAuf", "zWaschen", "zHahnZu", "zHandWasser", "zMundSpuelen", "zMundSpucken"]);
++  private static readonly AM_BECKEN = new Set(["zPutzen", "zGurgeln", "zSpucken", "zHahnAuf", "zWaschen", "zHahnZu", "zHandWasser", "zMundSpucken"]);
+ 
+   /** Dauer eines Zahn-Schritts (Probe = kürzer). */
+   private zahnDauer(ph: string): number {
+@@ -13989,10 +14164,10 @@ export class House {
+         pose: () => ({ state: "glasses", face: 1, phase: 1, back: false }),
+         tick: (p) => { if (p >= 0.55 && this.glassesOn) { this.glassesOn = false; this.glassesInHand = true; sfx.ui(); } } },
+       { was: "spiegelAuf", dauer: 0.9, wenn: () => this.glassesInHand,
+-        pose: () => ({ state: "reachUp", face: 1, back: false }),
++        pose: () => ({ state: "reachUp", face: 1, back: true }),
+         tick: (p) => { this.cabinetOpen = sanft(clamp(p / 0.7, 0, 1)); } },
+       { was: "rueckenZumSchrank", dauer: 0.9, wenn: () => this.glassesInHand,
+-        pose: () => ({ state: "idle", face: 1, back: false }) },
++        pose: () => ({ state: "idle", face: -1, back: false }) },
+       ...schritt(636, 0.75, 1), ...schritt(623, 0.75, 2), ...schritt(610, 0.9, 3),
+       { was: "brilleWerfen", dauer: 1.0,
+         start: () => {
+@@ -14011,29 +14186,38 @@ export class House {
+       { was: "wurfLandet", warten: () => !this.brillenWurf },
+     );
+ 
+-    // 2) Kontaktlinsen: Dose und Flüssigkeit stehen im Spiegelschrank; die lila Linsen färben die Iris.
++    // 2) Kontaktlinsen: beim Holen und Reinstellen am Spiegelschrank steht Luni mit dem Rücken zum Spieler;
++    //    beim Einsetzen kein Kamera-Blick (nur zum Zähneputzen schaut sie in die Kamera).
+     const L = () => this.linsen;
+     const dosePkt = LINSEN_ORT.dose(SINK_X, F), flaschePkt = LINSEN_ORT.flasche(SINK_X, F);
+-    const ruheR: Pt = [schranke + 7.5 * S, F - 24 * S], ruheL: Pt = [schranke - 7.5 * S, F - 24 * S];
+-    const brust: Pt = [schranke + 6.5 * S, F - 33 * S];
+-    const unterKinn: Pt = [schranke - 4.5 * S, F - 38 * S];
+-    const augeL: Pt = [schranke - 3.4 * S, F - 47.5 * S], augeR: Pt = [schranke + 3.4 * S, F - 47.5 * S];
+-    const frontal = (hand: Pt | null, hand2: Pt | null): KPose => ({ state: "idle", face: 1, frontal: true, expr: "neutral", hand, hand2, elbow: 1, elbow2: 1 });
++    const ruheR: Pt = [schranke + 7.5 * S, F - 21 * S], ruheL: Pt = [schranke - 7.5 * S, F - 21 * S];
++    const brustL: Pt = [schranke - 4.5 * S, F - 33 * S], brustR: Pt = [schranke + 6.5 * S, F - 33 * S];
++    const brustSeite: Pt = [schranke + S, F - 33 * S];
++    const unterKinn: Pt = [schranke + 3.5 * S, F - 38 * S];
++    const augeL: Pt = [schranke + 1.2 * S, F - 47.0 * S], augeR: Pt = [schranke + 4.4 * S, F - 47.0 * S];
++    const schrankRueckenPose = (links: Pt | null, rechts: Pt | null): KPose => {
++      const l = links ?? ruheL, r = rechts ?? ruheR, sy = F - 34 * S;
++      return { state: "idle", back: true, face: 1, hand: l, hand2: r, elbow: l[1] < sy ? -1 : 1, elbow2: r[1] < sy ? 1 : -1 };
++    };
++    const seitePose = (hand: Pt | null, hand2: Pt | null): KPose => ({
++      state: "idle", face: 1, back: false, frontal: false, expr: "neutral", hand, hand2, elbow: 1, elbow2: 1,
++    });
++    const schrankGriff: Pt = [SINK_X + 18, CAB_TOP + 18];
++    const hinUndHer = (ruhe: Pt, ziel: Pt, p: number): Pt => (p < 0.5 ? weg(ruhe, ziel, p / 0.45) : weg(ziel, ruhe, (p - 0.55) / 0.45));
+     schritte.push(
+       { was: "linsenZumSchrank", x: schranke, floor: 2, face: 1 },
+       { was: "linsenDoseNehmen", dauer: 1.8,
+-        pose: (p) => ({ state: "idle", face: 1, elbow: 1,
+-          hand: p < 0.5 ? weg(ruheR, dosePkt, p / 0.5) : weg(dosePkt, brust, (p - 0.5) / 0.5) }),
++        pose: (p) => schrankRueckenPose(p < 0.5 ? weg(ruheL, dosePkt, p / 0.5) : weg(dosePkt, brustL, (p - 0.5) / 0.5), null),
+         tick: (p) => { if (p >= 0.45 && L().dose === "schrank") { L().dose = "hand"; L().deckel = 0; sfx.tick(); this.dirty = true; } } },
+       { was: "linsenOeffnen", dauer: 1.4,
+-        pose: (p) => frontal(brust, weg(ruheL, unterKinn, p / 0.5)),
++        pose: (p) => schrankRueckenPose(brustL, weg(ruheR, [brustL[0] + 4, brustL[1] - 2], p / 0.5)),
+         tick: (p) => { L().deckel = weich(p / 0.6); } },
+       { was: "linsenTropfen", dauer: 3.0,
+         pose: (p) => {
+-          const ueber: Pt = [brust[0] + 0.8, brust[1] - 7];
+-          const hand2 = p < 0.3 ? weg(ruheL, flaschePkt, p / 0.3) : p < 0.5 ? weg(flaschePkt, ueber, (p - 0.3) / 0.2)
++          const ueber: Pt = [brustL[0] + 1.2, brustL[1] - 7];
++          const hand2 = p < 0.3 ? weg(ruheR, flaschePkt, p / 0.3) : p < 0.5 ? weg(flaschePkt, ueber, (p - 0.3) / 0.2)
+             : p < 0.78 ? ueber : weg(ueber, flaschePkt, (p - 0.78) / 0.22);
+-          return frontal(brust, hand2);
++          return schrankRueckenPose(brustL, hand2);
+         },
+         tick: (p) => {
+           const l = L();
+@@ -14043,26 +14227,25 @@ export class House {
+         },
+         ende: () => { L().flasche = "schrank"; L().tropfen = null; L().flaschenWinkel = 0; } },
+       { was: "linsenAufnehmen", dauer: 1.2,
+-        pose: (p) => frontal(brust, p < 0.5 ? weg(unterKinn, [brust[0] - 2.6, brust[1] - 2.4], p / 0.5) : weg([brust[0] - 2.6, brust[1] - 2.4], unterKinn, (p - 0.5) / 0.5)),
++        pose: (p) => seitePose(brustSeite, p < 0.5 ? weg(unterKinn, [brustSeite[0] + .8, brustSeite[1] - 2.4], p / 0.5) : weg([brustSeite[0] + .8, brustSeite[1] - 2.4], unterKinn, (p - 0.5) / 0.5)),
+         tick: (p) => { if (p >= 0.5) L().linse = "finger"; } },
+       { was: "linsenAuge1", dauer: 1.9,
+-        pose: (p) => frontal(brust, p < 0.4 ? weg(unterKinn, augeL, p / 0.4) : p < 0.8 ? augeL : weg(augeL, unterKinn, (p - 0.8) / 0.2)),
++        pose: (p) => seitePose(brustSeite, p < 0.4 ? weg(unterKinn, augeL, p / 0.4) : p < 0.8 ? augeL : weg(augeL, unterKinn, (p - 0.8) / 0.2)),
+         tick: (p) => { if (p >= 0.55 && L().linse === "finger") { L().linse = "keine"; sfx.tick(); } } },
+       { was: "linsenAuge2", dauer: 2.4,
+         pose: (p) => {
+-          const aufnehmen: Pt = [brust[0] - 2.6, brust[1] - 2.4];
++          const aufnehmen: Pt = [brustSeite[0] + .8, brustSeite[1] - 2.4];
+           const hand2 = p < 0.2 ? weg(unterKinn, aufnehmen, p / 0.2) : p < 0.4 ? weg(aufnehmen, augeR, (p - 0.2) / 0.2)
+             : p < 0.78 ? augeR : weg(augeR, unterKinn, (p - 0.78) / 0.22);
+-          return frontal(brust, hand2);
++          return seitePose(brustSeite, hand2);
+         },
+         tick: (p) => {
+           if (p >= 0.2 && p < 0.6) L().linse = "finger";
+           if (p >= 0.6 && L().linse === "finger") { L().linse = "keine"; this.linsenIn = true; sfx.ui(); this.dirty = true; }
+         } },
+-      { was: "linsenStaunen", dauer: 1.2, pose: () => frontal(brust, null) },
++      { was: "linsenStaunen", dauer: 1.2, pose: () => seitePose(brustSeite, null) },
+       { was: "linsenDoseZurueck", dauer: 1.8,
+-        pose: (p) => ({ state: "idle", face: 1, elbow: 1,
+-          hand: p < 0.45 ? weg(brust, dosePkt, p / 0.45) : weg(dosePkt, ruheR, (p - 0.45) / 0.55) }),
++        pose: (p) => schrankRueckenPose(p < 0.45 ? weg(brustL, dosePkt, p / 0.45) : weg(dosePkt, ruheL, (p - 0.45) / 0.55), null),
+         tick: (p) => {
+           L().deckel = 1 - weich(p / 0.25);
+           if (p >= 0.45 && L().dose === "hand") { L().dose = "schrank"; L().linse = "dose"; L().deckel = 0; sfx.tick(); this.dirty = true; }
+@@ -14072,27 +14255,32 @@ export class House {
+     // 3) Zähne, Zahnpasta, Mundwasser (der Schrank bleibt dafür offen)
+     for (const ph of ZAHN_MORGEN) {
+       if (ph === "zZumBecken") { schritte.push({ was: "zahnZumBecken", x: becken, floor: 2, face: 1 }); continue; }
+-      if (ph === "zPlatz") continue;
++      if (!istZahnschritt(ph)) continue;
+       const amSchrank = !House.AM_BECKEN.has(ph);
+       schritte.push({
+-        was: `zahn:${ph}`, dauer: () => this.zahnDauer(ph),
++        was: `zahn:${ph}`, x: zahnStandX(ph, SINK_X), floor: 2, face: 1, dauer: () => this.zahnDauer(ph),
+         start: () => { if (amSchrank) this.cabinetOpen = 1; },
+-        tick: (p) => { const d = this.zahnDauer(ph); this.zahnMorgen = { ph, t: p * d, dauer: d }; },
+-        ende: () => { this.zahnMorgen = null; },
++        tick: (p) => {
++          const d = this.zahnDauer(ph), jetzt = p * d, vorher = this.zahnMorgen?.ph === ph ? this.zahnMorgen.t : 0;
++          const sichtbar = typeof document === "undefined" || document.visibilityState !== "hidden";
++          this.zahnTonTick(ph, vorher, jetzt, d, sichtbar);
++          this.zahnMorgen = { ph, t: jetzt, dauer: d };
++        },
++        ende: () => { if (ph === "zZurueck") this.zahnMorgen = null; this.hahnKlang.fluss(0, null); },
+       });
+     }
+ 
+-    schritte.push({ was: "zahnFertig" });
++    schritte.push({ was: "zahnFertig", start: () => { this.zahnMorgen = null; } });
+ 
+-    // 4) Haare kämmen: Bürste aus dem Schrank, ein Stück zurück (Kopf hängt vor dem Becken), kämmen, zurückstellen.
+-    // Die Hand greift den rechten Teil der liegenden Bürste – nie hinter den Rücken.
++    // 4) Haare kämmen: Bürste mit dem Rücken zum Spieler aus dem Schrank holen, am Becken kämmen, mit dem Rücken zurückstellen.
+     const buerste: Pt = [SINK_X + 17.2, CAB_TOP + 29.5];
+     schritte.push(
+       { was: "kaemmenNehmen", dauer: 1.4,
+-        pose: (p) => ({ state: "idle", face: 1, elbow: 1,
+-          hand: p < 0.5 ? weg(ruheR, buerste, p / 0.45) : weg(buerste, brust, (p - 0.5) / 0.5) }),
++        pose: (p) => schrankRueckenPose(null, p < 0.5 ? weg(ruheR, buerste, p / 0.45) : weg(buerste, brustR, (p - 0.5) / 0.5)),
+         tick: (p) => { if (p >= 0.5 && this.brushInCab) { this.brushInCab = false; this.brushInHand = true; this.dirty = true; sfx.ui(); } } },
+-      { was: "spiegelZuMitBuerste", dauer: 0.8, tick: (p) => { this.cabinetOpen = 1 - sanft(clamp(p / 0.75, 0, 1)); }, ende: () => { this.cabinetOpen = 0; this.dirty = true; } },
++      { was: "spiegelZuMitBuerste", dauer: 0.8,
++        pose: (p) => schrankRueckenPose(hinUndHer(ruheL, schrankGriff, p), brustR),
++        tick: (p) => { this.cabinetOpen = 1 - sanft(clamp(p / 0.75, 0, 1)); }, ende: () => { this.cabinetOpen = 0; this.dirty = true; } },
+       { was: "kaemmenZumBecken", x: 598, floor: 2, face: 1 },
+       { was: "kaemmenBeugen", dauer: 1.4, pose: (p) => ({ state: "bend", face: 1, phase: weich(p), back: false }) },
+       { was: "kaemmenBuersten", dauer: 6.5,
+@@ -14101,12 +14289,15 @@ export class House {
+         ende: () => { this.kaemmT = null; } },
+       { was: "kaemmenAufrichten", dauer: 1.3, pose: (p) => ({ state: "bend", face: 1, phase: 1 - weich(p), back: false }) },
+       { was: "kaemmenZurueckGehen", x: schranke, floor: 2, face: 1 },
+-      { was: "kaemmenSchrankAuf", dauer: 0.8, tick: (p) => { this.cabinetOpen = sanft(clamp(p / 0.7, 0, 1)); } },
++      { was: "kaemmenSchrankAuf", dauer: 0.8,
++        pose: (p) => schrankRueckenPose(hinUndHer(ruheL, schrankGriff, p), brustR),
++        tick: (p) => { this.cabinetOpen = sanft(clamp(p / 0.7, 0, 1)); } },
+       { was: "kaemmenZurueck", dauer: 1.4,
+-        pose: (p) => ({ state: "idle", face: 1, elbow: 1,
+-          hand: p < 0.5 ? weg(brust, buerste, p / 0.45) : weg(buerste, ruheR, (p - 0.5) / 0.5) }),
++        pose: (p) => schrankRueckenPose(null, p < 0.5 ? weg(brustR, buerste, p / 0.45) : weg(buerste, ruheR, (p - 0.5) / 0.5)),
+         tick: (p) => { if (p >= 0.5 && this.brushInHand) { this.brushInHand = false; this.brushInCab = true; this.dirty = true; sfx.tick(); } } },
+-      { was: "spiegelZu", dauer: 0.8, tick: (p) => { this.cabinetOpen = 1 - sanft(clamp(p / 0.75, 0, 1)); }, ende: () => { this.cabinetOpen = 0; this.dirty = true; } },
++      { was: "spiegelZu", dauer: 0.8,
++        pose: (p) => schrankRueckenPose(hinUndHer(ruheL, schrankGriff, p), null),
++        tick: (p) => { this.cabinetOpen = 1 - sanft(clamp(p / 0.75, 0, 1)); }, ende: () => { this.cabinetOpen = 0; this.dirty = true; } },
+     );
+ 
+     // 5) Umziehen am Kleiderschrank (Rücken zum Spieler): von Pyjama mit Weste zu Alltagskleidung mit Weste.
+@@ -14625,7 +14816,7 @@ export class House {
+         drawHazmatVlies(c, hx, hy);
+       }
+     }
+-    if (this.brushInHand && !this.handUnterDecke()) {
++    if (this.brushInHand && !this.handUnterDecke() && !this.luniRuecken) {
+       const kt = this.kaemmT;
+       const bent = this.shPhase === "bBrush" || this.shPhase === "bBend" || this.shPhase === "bUp" || !!kt;
+       if (this.gruselBad) drawLabBrush(c, this.hand[0], this.hand[1], bent ? 0 : -0.7, this.lface);
+@@ -15480,6 +15671,17 @@ export class House {
+   private drawLuniNow(c: C) {
+     this.luniHaende = null;
+     this.luniKopf = null;
++    if (this.welt === "adventshaus" && this.einzug.aktiv && this.einzugTour) {
++      const tour = this.einzugTour;
++      const hand = drawLuni(c, tour.x, FLOOR_Y[1], {
++        state: tour.moving ? "walk" : "idle", expr: tour.moving ? "neutral" : "think", face: tour.face,
++        t: this.elapsed, walk: this.walkP, scale: LUNI_SCALE, shadow: true, glasses: this.glassesOn,
++        outfit: this.outfit, pajama: this.pyjama, weste: this.westeAn, socken: this.sockenAn,
++      });
++      this.hand = [...hand]; this.lastPose = tour.moving ? "walk" : "idle";
++      this.luniKopf = { x: tour.x, y: FLOOR_Y[1], face: tour.face, sichtbar: true };
++      return;
++    }
+     if (this.renoPose) {
+       const p = this.renoPose;
+       const haende = { front: [0, 0] as Pt, rear: [0, 0] as Pt };
+@@ -15514,6 +15716,11 @@ export class House {
+     let clip = false;
+     let onStair = false;
+ 
++    if (this.welt === "adventshaus" && this.einzugTour && this.einzug.aktiv) {
++      state = this.einzugTour.moving ? "walk" : "idle";
++      expr = this.einzugTour.moving ? "neutral" : "think";
++      face = this.einzugTour.face;
++    }
+     if (a) {
+       if (a.step.k === "stair" && a.phase === "climb") {
+         const p = stairPos(a.step.s, a.t);
+@@ -16197,28 +16404,40 @@ export class House {
+     const kleidung = mk ? { oberteil: mk.oben !== "unterhemd", hose: mk.hose === "pyjama" } : this.bedKleidung();
+     const pflege = this.zahnpflegeBild();
+     const zahn = !a && (istZahnschritt(this.shPhase) || !!this.zahnMorgen) ? pflege : null;
++    const zahnWeg = !!a && a.step.k === "walk" && !!pflege?.buersteHand;
+     if (zahn) {
+       // Nie hüpfen: die Arme greifen in den Schrank, bei Bedarf auf den Zehenspitzen (zehenIst).
+-      state = "idle"; face = 1; back = !!zahn.ruecken; posePhase = zahn.p;
++      state = "idle"; face = 1; back = !!zahn.ruecken; if (back) sargBack = true; posePhase = zahn.p;
+       expr = zahn.ph === "zPutzen" ? "neutral"
+         : zahn.ph === "zGurgeln" || zahn.ph === "zSpucken" || zahn.ph === "zHandWasser" || zahn.ph === "zMundSpuelen" || zahn.ph === "zMundSpucken" ? "talk" : "focus";
+       // Die Bürste bleibt in der Hand auf der Beckenseite (vorderer Arm), die andere Hand nimmt Tube und Wasserhahn.
+       saxHand = zahn.buersteNah ? zahn.l : zahn.r; saxHand2 = zahn.buersteNah ? zahn.r : zahn.l;
+       handElbow = zahn.buersteNah ? zahn.ellbogenFrei : zahn.ellbogen; handElbow2 = zahn.buersteNah ? zahn.ellbogen : zahn.ellbogenFrei;
+     }
++    this.luniRuecken = back;
+     const thekeHinten = !!kp?.back && !a;
+     if (thekeHinten) {
+-      // Mit dem Rücken zum Spieler hält Luni Tank, Pad, Dose oder Tasse vor ihrer Brust
++      // Mit dem Rücken zum Spieler hält Luni Tank, Pad, Dose, Linsen oder Tasse vor ihrer Brust
+       // (also hinter Rücken und Haar aus Sicht des Spielers, nicht auf den Haaren).
+       const vorL: [number, number] = kp?.hand ? [kp.hand[0], kp.hand[1]] : [x - 7 * LUNI_SCALE, y + yOff - 24 * LUNI_SCALE];
+       const vorR: [number, number] = kp?.hand2 ? [kp.hand2[0], kp.hand2[1]] : [x + 7 * LUNI_SCALE, y + yOff - 24 * LUNI_SCALE];
+       this.drawKaffeeInHand(c, vorL, vorR, face);
++      this.drawLinsenInHand(c, vorL, vorR);
+       this.drawKochInHand(c, vorL, vorR);
+     }
+-    // Am Kleiderschrank (x = 458) steht Luni beim Umziehen / Weste-Anziehen immer mit dem Rücken
+-    // zum Spieler und greift nach vorn in den Schrank: Rücken, Kleidung und Haar verdecken die Arme.
++    // Am Kleiderschrank oder Spiegelschrank steht Luni mit dem Rücken zum Spieler und greift nach vorn:
++    // Rücken, Kleidung und Haar verdecken die davor greifenden Arme.
++    const spiegelHinten = !this.gruselBad && back && this.lf === 2 && (!!zahn?.ruecken
++      || this.shPhase === "cOpen" || this.shPhase === "kClose" || this.shPhase === "bTake" || this.shPhase === "bPut");
+     const amSchrankHinten = !this.gruselSarg && (westeAmSchrank || back) && this.lf === 2 && Math.abs(x - SH_STAND.toWardrobe.x) < 1;
+-    if (pflege && !a) zahnHandobjekte(c, pflege, saxHands.rear, saxHands.front, SINK_X, FO, "hinten");
++    if (this.brushInHand && !this.handUnterDecke() && back && !this.gruselBad) {
++      const bp = saxHand2 ?? [x + 7 * LUNI_SCALE, y + yOff - 34 * LUNI_SCALE];
++      brushObj(c, bp[0], bp[1], -0.7, face);
++    }
++    if (pflege && (!a || zahnWeg)) {
++      const griff: Pt = zahnWeg ? [x + face * 6.6, y + yOff - 19.8] : pflege.r;
++      zahnHandobjekte(c, pflege, griff, pflege.l, SINK_X, FO, "hinten");
++    }
+     const hand = drawLuni(c, x, y + yOff, {
+       t: this.elapsed,
+       face,
+@@ -16236,7 +16455,7 @@ export class House {
+       sick: this.sick,
+       outfit: this.outfit,
+       kleidung,
+-      schrankRuecken: thekeHinten || amSchrankHinten,
++      schrankRuecken: thekeHinten || amSchrankHinten || spiegelHinten,
+       zahnfrontal: zahn?.frontal || kpFrontal,
+       buerstenzeit: this.shPhase === "bBrush" ? this.shT : this.kaemmT ? this.kaemmT.t : undefined,
+       buerstendauer: this.shPhase === "bBrush" ? this.shDauer("bBrush") : this.kaemmT ? this.kaemmT.dauer : undefined,
+@@ -16254,7 +16473,7 @@ export class House {
+       pullover: mk?.oben === "pullover",
+       hoeschen: mk?.hose === "hoeschen",
+       zehen: this.zehenIst,
+-      iris: this.linsenIn ? "#9b63d9" : undefined,
++      iris: this.linsenIn ? LINSEN_VIOLETT : undefined,
+       vampir: this.outfit === "dressed" && this.vampirStil !== null ? VAMPIR_OUTFITS[this.vampirStil] : null,
+       umhang,
+       backReach: sargBack,
+@@ -16319,7 +16538,7 @@ export class House {
+     if (this.sockenInHand && !this.sockenBett) this.drawSockenInHand(c, saxHands.front);
+     // Kaffee, Tank, Pad, Dose, Milch oder Teekanne in der Hand (in Rückenansicht bereits vor drawLuni gezeichnet).
+     if (!thekeHinten) this.drawKaffeeInHand(c, saxHands.front, saxHands.rear, face);
+-    this.drawLinsenInHand(c, saxHands.front, saxHands.rear);
++    if (!thekeHinten) this.drawLinsenInHand(c, saxHands.front, saxHands.rear);
+     if (!thekeHinten) this.drawKochInHand(c, saxHands.front, saxHands.rear);
+     // Unter der Dusche: Shampoo oder Duschgel in der Hand (greifen, auftragen, zurückstellen).
+     if (!this.gruselBad) {
+diff --git a/src/game/hunde.ts b/src/game/hunde.ts
+index 1904e89..01a3cb7 100644
+--- a/src/game/hunde.ts
++++ b/src/game/hunde.ts
+@@ -684,6 +684,8 @@ export interface HundZeichenOpts {
+   shadow?: boolean;
+   /** Schuldbewusst: Kopf tief, Ohren zurück, Rute eingezogen (über jeder Pose). */
+   guilty?: boolean;
++  /** Bellstoß auch im Lauf: Maul offen, Ohren aufgestellt, Schallbögen. */
++  barking?: boolean;
+ }
+ 
+ /** Zeichnet Odin oder Apollo an Weltkoordinate (x, y = Bodenlinie). */
+@@ -698,6 +700,7 @@ export function drawHund(c: C, id: HundId, x: number, y: number, opts: HundZeich
+     schatten,
+     shadow,
+     guilty = false,
++    barking = false,
+   } = opts;
+   const zeigeSchatten = schatten ?? shadow ?? true;
+ 
+@@ -712,6 +715,15 @@ export function drawHund(c: C, id: HundId, x: number, y: number, opts: HundZeich
+     r.ruteWinkel = -1.32;
+     r.ruteWedeln = Math.sin(t * 1.8) * 0.02;
+     r.augeFroh = false;
++  } else if (barking && pose !== "bark") {
++    const stoss = 0.55 + 0.45 * Math.max(0, Math.sin(t * 16));
++    r.schulter[1] -= stoss * 0.7;
++    r.kopf[1] -= 0.9 + stoss * 0.9;
++    r.kopfNeig = -0.2 - stoss * 0.08;
++    r.maulOffen = 0.58 + stoss * 0.42;
++    r.ruteWinkel = -0.82;
++    r.ruteWedeln = Math.sin(t * 14) * 0.32;
++    r.ohrHub = 0.4;
+   }
+ 
+   c.save();
+@@ -823,7 +835,7 @@ export function drawHund(c: C, id: HundId, x: number, y: number, opts: HundZeich
+   else zeichneOdinKopf(c, r);
+ 
+   // 7. Feine Bellen-Schallbögen (rein grafisch, ohne Text)
+-  if (pose === "bark" && r.maulOffen > 0.55) {
++  if ((pose === "bark" || (barking && !guilty)) && r.maulOffen > 0.55) {
+     const mx = r.kopf[0] + (breit ? 8.5 : 12.2);
+     const my = r.kopf[1] - 0.5;
+     c.strokeStyle = "rgba(255,238,200,.55)";
+@@ -915,6 +927,14 @@ export interface HundZustand {
+   schuldig: boolean;
+   /** Läuft gerade zum Kaffeeautomaten und bellt ihn an. */
+   automatZiel: boolean;
++  /** Phase am Automaten: erst hinrennen, dann vor Ort anbellen und aufgeregt hin/her laufen. */
++  automatPhase: "aus" | "hin" | "vorOrt";
++  /** Verbleibende Anbell-Dauer vor dem nächsten aufgeregten Hin-und-her-Laufen. */
++  automatPause: number;
++  /** Eigener Taktgeber fürs Bellen (unabhängig vom Ruhe-Timer). */
++  bellTimer: number;
++  /** Sichtbarer Bellstoß beim Laufen (Sekunden). */
++  bellMund: number;
+ }
+ 
+ export interface HausUmgebung {
+@@ -925,6 +945,8 @@ export interface HausUmgebung {
+   gardenDoor: number;
+   gardenWant: number;
+   cellarDoor: number;
++  /** Öffnungsgrad (0..1) der Kellertür oben im Erdgeschoss. */
++  stairDoor?: number;
+   smoke: number;
+   schlechtesWetter: boolean;
+   /** Luni raucht gerade (Raucherstuhl, Zigarette in der Hand). */
+@@ -933,11 +955,11 @@ export interface HausUmgebung {
+   rauchNeu?: boolean;
+   /** Rückruf für ein sanftes Bellen (tief = true für Apollo). */
+   onWuff?: (tief: boolean) => void;
+-  /** Der Kaffeeautomat macht gerade Lärm (heizen, brühen, Milch). */
++  /** Der Kaffeeautomat vibriert gerade. */
+   automatAn?: boolean;
+   /** Ort des Automaten (Stockwerk und x), zu dem die Hunde rennen. */
+   automatOrt?: { floor: number; x: number };
+-  /** Die Hunde schieben eine geschlossene Tür auf, wenn sie im Weg steht. */
++  /** Die Hunde schieben eine geschlossene Tür auf, wenn sie unmittelbar davor stehen. */
+   oeffneTuer?: (art: "garten" | "keller") => void;
+ }
+ 
+@@ -973,9 +995,18 @@ function erzeugeHund(id: HundId, x: number, face: 1 | -1, startPose: HundPose, t
+     renntWeg: false,
+     schuldig: false,
+     automatZiel: false,
++    automatPhase: "aus",
++    automatPause: 0,
++    bellTimer: 0,
++    bellMund: 0,
+   };
+ }
+ 
++/** Ab diesem Öffnungsgrad darf ein Hund durch eine Tür hindurchgehen. */
++const TUER_OFFEN = 0.78;
++/** Mindestabstand zweier Hunde am Ziel, damit sie nie deckungsgleich stehen. */
++const HUND_MINDEST_ABSTAND = 34;
++
+ export class HundeWelt {
+   readonly hunde: [HundZustand, HundZustand];
+   private zufall: () => number;
+@@ -986,6 +1017,21 @@ export class HundeWelt {
+   /** Der Kaffeeautomat lief zuletzt / läuft gerade (Übergang zum Bellen). */
+   private automatVorher = false;
+   private automatLaeuft = false;
++  /** Nachlauf der Kellertür oben im Erdgeschoss, während ein Hund dort ein-/austritt. */
++  private kellerTuerNachlauf = 0;
++
++  /** Braucht gerade ein Hund die offene Kellertür oben im Erdgeschoss? */
++  brauchtKellertuer(): boolean {
++    if (this.kellerTuerNachlauf > 0) return true;
++    for (const h of this.hunde) {
++      if (h.weggelaufen) continue;
++      const s = h.schritte[0];
++      if (!s || s.k !== "treppe" || !s.keller) continue;
++      if (s.nach === 0 && s.t > 0.72) return true;
++      if (s.nach === 1 && s.t >= 0.62) return true;
++    }
++    return false;
++  }
+ 
+   constructor(zufall?: () => number) {
+     // Stabiler Zufallsstrom: gleiche Ausgangslage, gleiche Hundetage – und
+@@ -1178,11 +1224,16 @@ export class HundeWelt {
+ 
+   /** Pfad zwischen Etagen 0, 1, 2 und innerhalb eines Stockwerks aufbauen. */
+   schickeNach(h: HundZustand, zielFloor: 0 | 1 | 2, zielX: number, trab = false, env?: HausUmgebung) {
+-    // Durch geschlossene Keller-/Gartentür nicht hindurchplanen
++    // Durch geschlossene Keller-/Gartentür im Alltag niemals hindurchplanen
+     if (env) {
+-      if (zielFloor === 0 && zielX > HAUS_RECHTS && env.gardenDoor < 0.55) return false;
+-      if (zielFloor === 0 && zielX > KELLER_TUER_X && h.floor !== 0 && env.cellarDoor < 0.55) return false;
+-      if (h.floor === 0 && (h.x < KELLER_TUER_X) !== (zielX < KELLER_TUER_X) && env.cellarDoor < 0.55) return false;
++      const kellerZielX = zielFloor === 0 ? zielX : TREPPE_KELLER.fussX;
++      if (h.floor === 0) {
++        if ((h.x > HAUS_RECHTS) !== (kellerZielX > HAUS_RECHTS) && env.gardenDoor < TUER_OFFEN) return false;
++        if ((h.x < KELLER_TUER_X) !== (kellerZielX < KELLER_TUER_X) && env.cellarDoor < TUER_OFFEN) return false;
++      } else if (zielFloor === 0) {
++        if (zielX > KELLER_TUER_X && env.cellarDoor < TUER_OFFEN) return false;
++        if (zielX > HAUS_RECHTS && env.gardenDoor < TUER_OFFEN) return false;
++      }
+     }
+     const weg: Schritt[] = [];
+     let fl: 0 | 1 | 2 = h.floor;
+@@ -1212,22 +1263,30 @@ export class HundeWelt {
+ 
+   update(dt: number, env: HausUmgebung) {
+     this.grussPause = Math.max(0, this.grussPause - dt);
+-    // Kaffeeautomat an: beide Hunde rennen bellend hin, egal wo sie sind.
++    this.kellerTuerNachlauf = Math.max(0, this.kellerTuerNachlauf - dt);
++    // Kaffeeautomat vibriert: beide Hunde fangen an zu bellen und rennen zur Maschine.
+     const maschineLaert = !!env.automatAn && !!env.automatOrt;
+     if (maschineLaert && !this.automatVorher) {
+       for (const h of this.hunde) {
+         if (h.weggelaufen || h.renntWeg) continue;
+         h.automatZiel = true;
++        h.automatPhase = "hin";
++        h.automatPause = 0;
++        h.bellTimer = h.id === "odin" ? 0.08 : 0.44;
++        h.bellMund = 0;
+         h.schritte = [];
+         h.pose = "stand";
+-        h.timer = 0.4;
+         h.wartetAufLuni = false;
+       }
+     } else if (!maschineLaert && this.automatVorher) {
+       for (const h of this.hunde) {
+         if (!h.automatZiel) continue;
+         h.automatZiel = false;
++        h.automatPhase = "aus";
++        h.automatPause = 0;
++        h.bellMund = 0;
+         h.schritte = [];
++        if (env.automatOrt) h.face = env.automatOrt.x >= h.x ? 1 : -1;
+         h.pose = "stand";
+         h.timer = 1.2;
+       }
+@@ -1324,6 +1383,9 @@ export class HundeWelt {
+       const z = env.automatOrt;
+       if (!this.automatLaeuft || !z) {
+         h.automatZiel = false;
++        h.automatPhase = "aus";
++        h.automatPause = 0;
++        h.bellMund = 0;
+         h.schritte = [];
+         h.pose = "stand";
+         h.timer = 1.2;
+@@ -1332,6 +1394,7 @@ export class HundeWelt {
+         return;
+       }
+     }
++    if (h.bellMund > 0) h.bellMund = Math.max(0, h.bellMund - dt);
+ 
+     const imGarten = h.floor === 0 && h.x > HAUS_RECHTS + 2;
+ 
+@@ -1341,10 +1404,10 @@ export class HundeWelt {
+       h.gartenZeit += dt;
+       const limit = env.schlechtesWetter ? Math.min(h.gartenMax, 90) : h.gartenMax;
+       if (!h.gerufen && (h.gartenZeit >= limit || env.gardenWant < 0.5)) {
+-        if (env.gardenDoor > 0.55) {
++        if (env.gardenDoor >= TUER_OFFEN) {
+           h.gerufen = true;
+           h.gartenPause = 75;
+-          h.schritte = [{ k: "geh", x: h.id === "odin" ? 768 : 742, trab: true }];
++          h.schritte = [{ k: "geh", x: h.id === "odin" ? 776 : 738, trab: true }];
+         } else if (!h.schritte.length && Math.abs(h.x - 854) > 4) {
+           // Vor die geschlossene Gartentür setzen und geduldig warten
+           h.schritte = [{ k: "geh", x: 854, trab: false }];
+@@ -1371,12 +1434,12 @@ export class HundeWelt {
+       !imGarten &&
+       !h.gerufen &&
+       h.gartenPause <= 0 &&
+-      env.gardenDoor > 0.65 &&
++      env.gardenDoor >= TUER_OFFEN &&
+       env.gardenWant > 0.5 &&
+       !h.schritte.length &&
+-      (h.floor === 0 && h.x > KELLER_TUER_X + 2 || env.cellarDoor > 0.65)
++      (h.floor === 0 && h.x > KELLER_TUER_X + 2 || env.cellarDoor >= TUER_OFFEN)
+     ) {
+-      const ziel = h.id === "odin" ? 876 : 906;
++      const ziel = h.id === "odin" ? 872 : 910;
+       if (this.schickeNach(h, 0, ziel, true, env)) {
+         h.gartenMax = env.schlechtesWetter
+           ? 60 + this.zufall() * 60
+@@ -1392,7 +1455,7 @@ export class HundeWelt {
+       h.x <= HAUS_RECHTS &&
+       env.smoke > 0.35 &&
+       env.gardenDoor < 0.5 &&
+-      env.cellarDoor > 0.55 &&
++      env.cellarDoor >= TUER_OFFEN &&
+       !h.schritte.length
+     ) {
+       this.schickeNach(h, 1, h.id === "odin" ? 336 : 464, false, env);
+@@ -1413,63 +1476,155 @@ export class HundeWelt {
+     this.naechsteAktion(h, env);
+   }
+ 
+-  /** Gemeinsamer Bell-Takt: unterwegs und vor der Maschine gleich oft. */
++  /** Aktueller Ort oder Endziel eines Hundes (verhindert identische Zielwahl). */
++  private zielOderOrtX(h: HundZustand): number {
++    const letzt = h.schritte.at(-1);
++    return letzt && letzt.k === "geh" ? letzt.x : h.x;
++  }
++
++  /** Eigener Bell-Takt für den Automaten: unterwegs und beim Hin-und-her-Laufen durchgehend aktiv. */
+   private bellTakt(h: HundZustand, dt: number, env: HausUmgebung) {
+-    h.timer -= dt;
+-    if (h.timer <= 0) {
++    h.bellMund = Math.max(0, h.bellMund - dt);
++    h.bellTimer -= dt;
++    if (h.bellTimer <= 0) {
+       env.onWuff?.(h.id === "apollo");
+-      h.timer = 1.3 + this.zufall() * 0.9;
++      h.bellMund = 0.36;
++      h.bellTimer = 0.95 + this.zufall() * 0.65;
+     }
+   }
+ 
+   /**
+-   * Zum Kaffeeautomaten: geschlossene Türen aufschieben, hinrennen und dann
+-   * bellend davor stehen, dem Apparat zugewandt. Die Hunde kennen auf dem Weg
+-   * nichts anderes.
++   * Zum vibrierenden Kaffeeautomaten: bellend hinrennen (geschlossene Türen erst
++   * unmittelbar vor dem Türblatt aufschieben und abwarten), dann auf getrennten
++   * Seiten anbellen, bellend aufgeregt hin und her laufen, wieder anbellen – und
++   * dabei die ganze Zeit den Automaten im Blick halten.
+    */
+   private zumAutomaten(h: HundZustand, dt: number, env: HausUmgebung, z: { floor: number; x: number }) {
+-    if (h.schritte.length) {
++    const anderer = this.hunde[0] === h ? this.hunde[1] : this.hunde[0];
++    const andererX = anderer.floor === z.floor ? this.zielOderOrtX(anderer) : -999;
++    // Eigene Spannweite links (Odin) und rechts (Apollo) der Maschine: nie deckungsgleich!
++    const bandMin = h.id === "odin" ? z.x - 74 : z.x + 20;
++    const bandMax = h.id === "odin" ? z.x - 22 : z.x + 68;
++
++    if (h.automatPhase !== "vorOrt") {
++      if (
++        h.floor === z.floor &&
++        !h.schritte.length &&
++        h.x >= bandMin - 2 &&
++        h.x <= bandMax + 2 &&
++        Math.abs(h.x - andererX) >= HUND_MINDEST_ABSTAND
++      ) {
++        h.automatPhase = "vorOrt";
++        h.face = z.x >= h.x ? 1 : -1;
++        h.pose = "bark";
++        h.automatPause = 0.85 + this.zufall() * 0.7;
++        this.bellTakt(h, dt, env);
++        return;
++      }
++      if (!h.schritte.length) {
++        let startX = h.id === "odin" ? z.x - 32 : z.x + 30;
++        if (Math.abs(startX - andererX) < HUND_MINDEST_ABSTAND) {
++          startX = h.id === "odin" ? bandMin + 6 : bandMax - 6;
++        }
++        this.schickeNach(h, z.floor as 0 | 1 | 2, startX, true);
++      }
+       this.bellTakt(h, dt, env);
+       this.bewegeSchritt(h, dt, env);
++      if (!h.schritte.length && h.floor === z.floor) {
++        h.automatPhase = "vorOrt";
++        h.face = z.x >= h.x ? 1 : -1;
++        h.pose = "bark";
++        h.automatPause = 0.85 + this.zufall() * 0.7;
++      }
+       return;
+     }
+-    if (h.floor === z.floor && Math.abs(h.x - z.x) <= 46) {
+-      h.face = z.x >= h.x ? 1 : -1;
+-      h.pose = "bark";
+-      this.bellTakt(h, dt, env);
++
++    if (h.floor !== z.floor) {
++      h.automatPhase = "hin";
+       return;
+     }
+-    // Geschlossene Türen im Weg: die Hunde schieben sie auf und gehen weiter.
+-    if (h.floor === 0) {
+-      if (h.x > HAUS_RECHTS && env.gardenDoor < 0.55) { env.oeffneTuer?.("garten"); return; }
+-      if (h.x > KELLER_TUER_X && env.cellarDoor < 0.55) { env.oeffneTuer?.("keller"); return; }
++
++    this.bellTakt(h, dt, env);
++
++    // Aufgeregt vor dem Automaten hin und her laufen – der Blick bleibt fest auf der Maschine!
++    if (h.schritte.length) {
++      this.bewegeSchritt(h, dt, env, z.x);
++      if (!h.schritte.length) {
++        h.face = z.x >= h.x ? 1 : -1;
++        h.pose = "bark";
++        h.automatPause = 0.85 + this.zufall() * 0.75;
++      }
++      return;
+     }
+-    if (!this.schickeNach(h, z.floor as 0 | 1 | 2, z.x, true, env)) {
+-      // Kein Weg: meist eine geschlossene Tür – aufmachen, im nächsten Bild erneut.
+-      env.oeffneTuer?.(h.floor === 0 && h.x > HAUS_RECHTS ? "garten" : "keller");
++
++    // Stehen und die vibrierende Maschine anbellen, danach wieder aufgeregt vor/zurück laufen.
++    h.face = z.x >= h.x ? 1 : -1;
++    h.pose = "bark";
++    h.automatPause -= dt;
++    if (h.automatPause <= 0) {
++      const nahAnMaschine = Math.abs(h.x - z.x) < 42;
++      let ziel = h.id === "odin"
++        ? (nahAnMaschine ? bandMin + this.zufall() * 20 : bandMax - this.zufall() * 16)
++        : (nahAnMaschine ? bandMax - this.zufall() * 20 : bandMin + this.zufall() * 16);
++      ziel = clamp(Math.round(ziel), bandMin, bandMax);
++      if (Math.abs(ziel - andererX) < HUND_MINDEST_ABSTAND) {
++        ziel = h.id === "odin" ? bandMin : bandMax;
++      }
++      if (Math.abs(ziel - h.x) < 14) {
++        ziel = Math.abs(h.x - bandMin) > Math.abs(h.x - bandMax) ? bandMin + 4 : bandMax - 4;
++      }
++      h.schritte = [{ k: "geh", x: ziel, trab: true }];
+     }
+   }
+ 
+-  private bewegeSchritt(h: HundZustand, dt: number, env: HausUmgebung) {
++  /** Nächste geschlossene Tür im Keller, die auf dem aktuellen Gehweg liegt. */
++  private naechsteTuerSperre(
++    h: HundZustand,
++    zielX: number,
++    env: HausUmgebung,
++  ): { art: "garten" | "keller"; halteX: number; tuerX: number } | null {
++    if (h.floor !== 0) return null;
++    const nachRechts = zielX > h.x;
++    const kellerSperre = (h.x < KELLER_TUER_X) !== (zielX < KELLER_TUER_X) && env.cellarDoor < TUER_OFFEN
++      ? { art: "keller" as const, halteX: h.x < KELLER_TUER_X ? 572 : 616, tuerX: KELLER_TUER_X }
++      : null;
++    const gartenSperre = (h.x < HAUS_RECHTS) !== (zielX < HAUS_RECHTS) && env.gardenDoor < TUER_OFFEN
++      ? { art: "garten" as const, halteX: h.x < HAUS_RECHTS ? 808 : 854, tuerX: HAUS_RECHTS }
++      : null;
++    if (kellerSperre && gartenSperre) return nachRechts ? kellerSperre : gartenSperre;
++    return kellerSperre ?? gartenSperre;
++  }
++
++  private bewegeSchritt(h: HundZustand, dt: number, env: HausUmgebung, blickX?: number) {
+     const s = h.schritte[0];
+     if (s.k === "geh") {
+       if (h.schuldig) h.pose = s.trab ? "trot" : "walk";
+-      // Geschlossene Türen respektieren
+-      if (h.floor === 0 && !h.schuldig) {
+-        if ((h.x < KELLER_TUER_X) !== (s.x < KELLER_TUER_X) && env.cellarDoor < 0.5) {
+-          h.schritte = [];
+-          h.pose = "sit";
+-          h.timer = 4;
+-          return;
+-        }
+-        if ((h.x < HAUS_RECHTS) !== (s.x < HAUS_RECHTS) && env.gardenDoor < 0.45 && !h.schuldig) {
+-          h.schritte = [];
+-          h.gerufen = false;
+-          h.pose = "sit";
+-          h.face = h.x > HAUS_RECHTS ? -1 : 1;
+-          h.timer = 4;
++      // Geschlossene Türen gelten für ALLE Hunde ausnahmslos: nie durch ein geschlossenes Blatt laufen.
++      const sperre = this.naechsteTuerSperre(h, s.x, env);
++      if (sperre) {
++        if ((h.automatZiel || h.schuldig) && env.oeffneTuer) {
++          const dir = Math.sign(s.x - h.x);
++          const rest = (sperre.halteX - h.x) * dir;
++          if (rest > 0.6) {
++            const tempo = s.trab ? 68 : 40;
++            const schritt = Math.min(rest, tempo * dt);
++            h.x += dir * schritt;
++            h.face = dir > 0 ? 1 : -1;
++            h.pose = s.trab ? "trot" : "walk";
++            h.gang += schritt * (s.trab ? 0.24 : 0.28);
++            return;
++          }
++          h.face = sperre.tuerX >= h.x ? 1 : -1;
++          env.oeffneTuer(sperre.art);
++          h.pose = "stand";
+           return;
+         }
++        h.schritte = [];
++        if (sperre.art === "garten") h.gerufen = false;
++        h.face = sperre.tuerX >= h.x ? 1 : -1;
++        h.pose = "sit";
++        h.timer = 4;
++        return;
+       }
+       const dx = s.x - h.x;
+       const tempo = s.trab ? 68 : 40;
+@@ -1478,6 +1633,7 @@ export class HundeWelt {
+       if (Math.abs(dx) <= schritt) {
+         h.x = s.x;
+         h.schritte.shift();
++        if (blickX !== undefined) h.face = blickX >= h.x ? 1 : -1;
+         if (!h.schritte.length) {
+           h.gerufen = false;
+           if (h.schuldig) {
+@@ -1486,16 +1642,44 @@ export class HundeWelt {
+             h.pose = "lie";
+             h.timer = 120 + this.zufall() * 120;
+             h.face = 1;
+-          } else this.ankunftsPose(h, env);
++          } else if (blickX === undefined && !(h.automatZiel && h.automatPhase === "vorOrt")) {
++            this.ankunftsPose(h, env);
++          }
+         }
+       } else {
+         h.x += Math.sign(dx) * schritt;
+-        h.face = dx > 0 ? 1 : -1;
+-        h.gang += schritt * (s.trab ? 0.24 : 0.28);
++        if (blickX !== undefined) {
++          h.face = blickX >= h.x ? 1 : -1;
++          const vorwaerts = (dx > 0) === (h.face > 0);
++          h.gang += (vorwaerts ? 1 : -1) * schritt * (s.trab ? 0.24 : 0.28);
++        } else {
++          h.face = dx > 0 ? 1 : -1;
++          h.gang += schritt * (s.trab ? 0.24 : 0.28);
++        }
+       }
+       return;
+     }
+ 
++    // Kellertreppe: oben im Erdgeschoss erst durchtreten, wenn die Kellertür offen ist.
++    if (s.keller) {
++      const stairDoor = env.stairDoor ?? 1;
++      if (s.nach === 0) {
++        if (s.t >= 0.999 && stairDoor < TUER_OFFEN) {
++          this.kellerTuerNachlauf = 0.45;
++          h.pose = "stand";
++          h.face = -1;
++          return;
++        }
++        if (s.t > 0.72) this.kellerTuerNachlauf = 0.35;
++      } else if (s.nach === 1 && s.t >= 0.62) {
++        this.kellerTuerNachlauf = 0.45;
++        if (s.t >= 0.85 && stairDoor < TUER_OFFEN) {
++          h.pose = "stand";
++          return;
++        }
++      }
++    }
++
+     // Treppe hinauf oder hinunter
+     const richtung = s.nach > s.von ? 1 : -1;
+     const unten = Math.min(s.von, s.nach);
+@@ -1515,12 +1699,32 @@ export class HundeWelt {
+           h.schuldig = false;
+           h.pose = "lie";
+           h.timer = 120 + this.zufall() * 120;
+-        } else this.ankunftsPose(h, env);
++        } else if (!h.automatZiel) this.ankunftsPose(h, env);
+       }
+     }
+   }
+ 
+   private ankunftsPose(h: HundZustand, env: HausUmgebung) {
++    // Nie deckungsgleich auf demselben Fleck stehenbleiben wie der andere Hund.
++    const anderer = this.hunde[0] === h ? this.hunde[1] : this.hunde[0];
++    if (
++      anderer.floor === h.floor &&
++      !anderer.weggelaufen &&
++      !anderer.schritte.length &&
++      Math.abs(h.x - anderer.x) < HUND_MINDEST_ABSTAND
++    ) {
++      const minX = h.floor === 0 ? (h.x > HAUS_RECHTS ? 854 : h.x > KELLER_TUER_X ? 618 : 380) : h.floor === 2 ? 292 : 148;
++      const maxX = h.floor === 0 ? (h.x > HAUS_RECHTS ? 920 : h.x > KELLER_TUER_X ? 806 : 568) : h.floor === 2 ? 470 : 790;
++      const versatz = h.id === "odin" ? -HUND_MINDEST_ABSTAND : HUND_MINDEST_ABSTAND;
++      let ausweich = clamp(anderer.x + versatz, minX, maxX);
++      if (Math.abs(ausweich - anderer.x) < HUND_MINDEST_ABSTAND) {
++        ausweich = clamp(anderer.x - versatz, minX, maxX);
++      }
++      if (Math.abs(ausweich - h.x) > 4) {
++        h.schritte = [{ k: "geh", x: ausweich, trab: false }];
++        return;
++      }
++    }
+     const nacht = env.hour >= 22 || env.hour < 6 || env.luniSchlaeft;
+     const imGarten = h.floor === 0 && h.x > HAUS_RECHTS + 2;
+     if (imGarten) {
+@@ -1551,6 +1755,7 @@ export class HundeWelt {
+ 
+   private naechsteAktion(h: HundZustand, env: HausUmgebung) {
+     const anderer = this.hunde[0] === h ? this.hunde[1] : this.hunde[0];
++    const andererZiel = (fl: 0 | 1 | 2) => (anderer.floor === fl ? this.zielOderOrtX(anderer) : -999);
+     const imGarten = h.floor === 0 && h.x > HAUS_RECHTS + 2;
+     const nacht = env.hour >= 22 || env.hour < 6 || env.luniSchlaeft;
+ 
+@@ -1564,7 +1769,7 @@ export class HundeWelt {
+     // Im Garten: zwischen Gartenplätzen hin- und herschnüffeln und wedeln
+     if (imGarten) {
+       if (this.zufall() < 0.65) {
+-        const ziel = this.waehleFrei(PLAETZE_GARTEN, anderer.floor === 0 ? anderer.x : -999, 26);
++        const ziel = this.waehleFrei(PLAETZE_GARTEN, andererZiel(0), HUND_MINDEST_ABSTAND);
+         h.schritte = [{ k: "geh", x: ziel, trab: this.zufall() < 0.45 }];
+       } else {
+         h.pose = this.zufall() < 0.55 ? "sniff" : "stand";
+@@ -1582,7 +1787,7 @@ export class HundeWelt {
+       }
+       if (h.pose !== "sleep") {
+         const liste = h.floor === 2 ? PLAETZE_SCHLAF : [328, 368, 456];
+-        const ziel = this.waehleFrei(liste, anderer.floor === h.floor ? anderer.x : -999, 32);
++        const ziel = this.waehleFrei(liste, andererZiel(h.floor), HUND_MINDEST_ABSTAND);
+         if (Math.abs(ziel - h.x) > 18 && h.floor !== 0) {
+           this.schickeNach(h, h.floor, ziel, false, env);
+           return;
+@@ -1597,13 +1802,13 @@ export class HundeWelt {
+ 
+     // Tagsüber: wenn sie noch im Schlafzimmer oder einsam im Keller sind, gern zurück ins EG
+     if (h.floor === 2 && env.luniFloor !== 2 && this.zufall() < 0.65) {
+-      const ziel = this.waehleFrei(PLAETZE_EG, anderer.floor === 1 ? anderer.x : -999, 34);
++      const ziel = this.waehleFrei(PLAETZE_EG, andererZiel(1), HUND_MINDEST_ABSTAND);
+       this.schickeNach(h, 1, ziel, false, env);
+       return;
+     }
+     if (h.floor === 0 && env.gardenDoor < 0.5 && env.luniFloor !== 0 && this.zufall() < 0.7) {
+-      if (h.x < KELLER_TUER_X || env.cellarDoor > 0.55) {
+-        const ziel = this.waehleFrei(PLAETZE_EG, anderer.floor === 1 ? anderer.x : -999, 34);
++      if (h.x < KELLER_TUER_X || env.cellarDoor >= TUER_OFFEN) {
++        const ziel = this.waehleFrei(PLAETZE_EG, andererZiel(1), HUND_MINDEST_ABSTAND);
+         this.schickeNach(h, 1, ziel, false, env);
+         return;
+       }
+@@ -1613,13 +1818,14 @@ export class HundeWelt {
+     const z = this.zufall();
+     if (z < 0.55) {
+       if (h.floor === 0 && h.x > KELLER_TUER_X) {
+-        const ziel = this.waehleFrei(PLAETZE_RAUCHER, anderer.floor === 0 ? anderer.x : -999, 30);
++        const ziel = this.waehleFrei(PLAETZE_RAUCHER, andererZiel(0), HUND_MINDEST_ABSTAND);
+         this.schickeNach(h, 0, ziel, false, env);
+       } else {
+-        let ziel = this.waehleFrei(PLAETZE_EG, anderer.floor === 1 ? anderer.x : -999, 34);
++        const besetzt = andererZiel(1);
++        let ziel = this.waehleFrei(PLAETZE_EG, besetzt, HUND_MINDEST_ABSTAND);
+         if (env.luniFloor === 1 && this.zufall() < 0.4) {
+           const nahe = clamp(env.luniX + (h.id === "odin" ? -34 : 34), 145, 790);
+-          if (anderer.floor !== 1 || Math.abs(nahe - anderer.x) > 30) ziel = nahe;
++          if (Math.abs(nahe - besetzt) >= HUND_MINDEST_ABSTAND) ziel = nahe;
+         }
+         this.schickeNach(h, 1, ziel, this.zufall() < 0.2, env);
+       }
+@@ -1650,7 +1856,8 @@ export class HundeWelt {
+       const s = h.schritte[0];
+       const [wx, wy] = this.weltPos(h);
+       const aufTreppe = !!s && s.k === "treppe";
+-      const kellerClip = aufTreppe && s.keller;
++      const wartetVorKellertuer = aufTreppe && s.keller && s.nach === 0 && s.t >= 0.999;
++      const kellerClip = aufTreppe && s.keller && !wartetVorKellertuer;
+       // Beim Durchlaufen der Gartentür Außenwand (830..842) sauber überblenden
+       const anWand = h.floor === 0 && h.x > HAUS_RECHTS - 12 && h.x < HAUS_RECHTS + 14;
+ 
+@@ -1667,8 +1874,9 @@ export class HundeWelt {
+         gang: h.gang,
+         blinzeln: h.blinzeln > 0,
+         scale: HUND_SCALE,
+-        schatten: !aufTreppe,
++        schatten: !aufTreppe || wartetVorKellertuer,
+         guilty: h.schuldig,
++        barking: h.bellMund > 0,
+       });
+       // Außenwand-Laibung über dem durchschlüpfenden Hund, damit er wirklich DURCH die Tür läuft
+       if (anWand) {
+diff --git a/src/game/luni.ts b/src/game/luni.ts
+index f9ed78d..cc76d2a 100644
+--- a/src/game/luni.ts
++++ b/src/game/luni.ts
+@@ -1942,7 +1942,7 @@ function drawHairBack(ctx: C, flow: number, up: boolean, lenK: number, centered
+   ctx.restore();
+ }
+ 
+-function drawHairFront(ctx: C, flow: number, up: boolean, lenK: number, pinsel?: LuniZeichenpinsel) {
++function drawHairFront(ctx: C, flow: number, up: boolean, lenK: number, pinsel?: LuniZeichenpinsel, frontal = false) {
+   ctx.save();
+   ctx.translate(0, HEAD_Y);
+   if (up) ctx.scale(1, -1);
+@@ -1963,8 +1963,8 @@ function drawHairFront(ctx: C, flow: number, up: boolean, lenK: number, pinsel?:
+     const sl = 12 * Math.max(0.5, lenK);
+     ctx.moveTo(sgn * 8.6, -4.4);
+     ctx.quadraticCurveTo(sgn * 11.4, sl * 0.39, sgn * (10.2 + flow * 0.3), sl);
+-    ctx.quadraticCurveTo(sgn * 8.6, sl * 1.07, sgn * 7.4, sl * 0.94);
+-    ctx.quadraticCurveTo(sgn * 8, sl * 0.32, sgn * 6.4, -3.4);
++    ctx.quadraticCurveTo(sgn * 8.6, sl * 1.07, sgn * (frontal ? 8.2 : 7.4), sl * 0.94);
++    ctx.quadraticCurveTo(sgn * (frontal ? 8.8 : 8), sl * 0.32, sgn * (frontal ? 7.4 : 6.4), -3.4);
+     ctx.closePath();
+     ctx.fillStyle = LUNI_COLORS.hair;
+     ctx.fill();
+@@ -3621,6 +3621,7 @@ function renderFig(ctx: C, x: number, y: number, opts: LuniOpts = {}, pinsel?: L
+     : KW;
+   const r = luniRigBauen(x, y, opts);
+   const backIK = opts.pianoSeat !== undefined || opts.backReach === true;
++  const zahnGesicht = opts.zahnfrontal === true && opts.mundSchaum !== undefined;
+   if (shadow) {
+     const airLift = Math.max(0, -r.rootY);
+     ctx.save();
+@@ -3732,7 +3733,19 @@ function renderFig(ctx: C, x: number, y: number, opts: LuniOpts = {}, pinsel?: L
+   // Beim Griff in den Schrank müssen auch diese Haare, Hose und Handtuch vor beiden Armen liegen.
+   if (schrank) armeVonHinten();
+   /* --- Haare hinten (beim Vorbeugen hängen sie am Kopf, siehe dort) --- */
+-  if (r.bend < 0.7 && !klavierHaareVorn) upperLean(() => drawHairBack(ctx, opts.buerstenzeit !== undefined ? r.hairFlow : r.hairFlow * (1 - 0.72 * clamp01((r.bend - 0.22) / 0.5)), r.hairUp, (opts.buerstenzeit !== undefined ? 1 : 1 - 0.55 * clamp01((r.bend - 0.22) / 0.5)) * r.hairLen, opts.zahnfrontal === true, pinsel));
++  if (r.bend < 0.7 && !klavierHaareVorn) upperLean(() => {
++    const flow = opts.buerstenzeit !== undefined ? r.hairFlow : r.hairFlow * (1 - 0.72 * clamp01((r.bend - 0.22) / 0.5));
++    const len = (opts.buerstenzeit !== undefined ? 1 : 1 - 0.55 * clamp01((r.bend - 0.22) / 0.5)) * r.hairLen;
++    if (zahnGesicht && !back) {
++      // Beim Putzen folgen auch die hinteren Haare dem Kopf. Die Gesichtsebene liegt davor.
++      ctx.save();
++      if (r.neckBend) { ctx.translate(0, r.shoulderY); ctx.rotate(r.neckBend); ctx.translate(0, -r.shoulderY); }
++      ctx.translate(headShake * 1.8 + r.headX, r.headY - HEAD_Y);
++      ctx.translate(0, r.headY); ctx.rotate(r.headTilt + headShake * 0.12); ctx.translate(0, -r.headY);
++      drawHairBack(ctx, flow, r.hairUp, len, false, pinsel);
++      ctx.restore();
++    } else drawHairBack(ctx, flow, r.hairUp, len, false, pinsel);
++  });
+ 
+   /* Beine tauschen: das helle Bein steht jetzt hinten, das dunkle vorn. Jedes Bein behält
+      Gelenk, Gangphase, Socke und Farbe; nur die Zeichenreihenfolge ändert sich. */
+@@ -4086,27 +4099,34 @@ function renderFig(ctx: C, x: number, y: number, opts: LuniOpts = {}, pinsel?: L
+     // und als Blitzen des Kopfes sichtbar sein.
+     const k = clamp01(hairAside);
+     if (k < 0.005) {
+-      drawHairFront(ctx, opts.buerstenzeit !== undefined ? r.hairFlow : r.hairFlow * (1 - 0.72 * clamp01((r.bend - 0.22) / 0.5)), r.hairUp, (opts.buerstenzeit !== undefined ? 1 : 1 - 0.55 * clamp01((r.bend - 0.22) / 0.5)) * r.hairLen, pinsel);
++      drawHairFront(ctx, opts.buerstenzeit !== undefined ? r.hairFlow : r.hairFlow * (1 - 0.72 * clamp01((r.bend - 0.22) / 0.5)), r.hairUp, (opts.buerstenzeit !== undefined ? 1 : 1 - 0.55 * clamp01((r.bend - 0.22) / 0.5)) * r.hairLen, pinsel, zahnGesicht);
+     } else if (k > 0.995) {
+       drawHairAside(ctx, k);
+     } else {
+       ctx.save();
+       ctx.globalAlpha *= 1 - k;
+-      drawHairFront(ctx, opts.buerstenzeit !== undefined ? r.hairFlow : r.hairFlow * (1 - 0.72 * clamp01((r.bend - 0.22) / 0.5)), r.hairUp, (opts.buerstenzeit !== undefined ? 1 : 1 - 0.55 * clamp01((r.bend - 0.22) / 0.5)) * r.hairLen, pinsel);
++      drawHairFront(ctx, opts.buerstenzeit !== undefined ? r.hairFlow : r.hairFlow * (1 - 0.72 * clamp01((r.bend - 0.22) / 0.5)), r.hairUp, (opts.buerstenzeit !== undefined ? 1 : 1 - 0.55 * clamp01((r.bend - 0.22) / 0.5)) * r.hairLen, pinsel, zahnGesicht);
+       ctx.restore();
+       ctx.save();
+       ctx.globalAlpha *= k;
+       drawHairAside(ctx, k);
+       ctx.restore();
+     }
++    if (zahnGesicht) {
++      // Gesichtsebene vor den Strähnen: Augen, Wangen und Mund bleiben vollständig frei.
++      ctx.fillStyle = pinsel ? pinsel.hautton(ctx, HEAD_Y, HEAD_R, K.skin, K.skinShade) : K.skin;
++      ctx.beginPath(); ctx.ellipse(0, HEAD_Y + 1.6, 7.3, 6.1, 0, 0, Math.PI * 2); ctx.fill();
++    }
+     drawFace(ctx, eyeRoll > 0.01 ? "annoyed" : expr, blink, t, glasses, gaze, sick > 0.28 ? 1 : 0, singOpen, pinsel, opts.zahnfrontal, lid);
+     if (opts.mundSchaum) {
++      const my = HEAD_Y + MUND_Y;
+       ctx.save(); ctx.globalAlpha *= opts.mundSchaum;
++      ctx.translate(MUND_X, my + .6); ctx.scale(.7, .7); ctx.translate(-MUND_X, -(my + .6));
+       ctx.fillStyle = "#abcfc9"; ctx.beginPath();
+-      ctx.ellipse(MUND_X, HEAD_Y + MUND_Y + 1.1, 4.8, 2.05, -.06, 0, 2 * Math.PI); ctx.fill();
++      ctx.ellipse(MUND_X, my + 1.1, 4.8, 2.05, -.06, 0, 2 * Math.PI); ctx.fill();
+       for (const [dx, dy, rad] of [[-3.65, .45, 1.6], [-2.0, -.15, 1.45], [-.5, .4, 1.8], [1.25, .05, 1.65], [3.3, .55, 1.55], [-1.5, 1.85, 1.25], [.8, 2.65, .9]]) {
+         ctx.fillStyle = dy > 1 ? "#e0efe9" : "#fffef5"; ctx.beginPath();
+-        ctx.arc(MUND_X + dx, HEAD_Y + MUND_Y + dy, rad, 0, Math.PI * 2); ctx.fill();
++        ctx.arc(MUND_X + dx, my + dy, rad, 0, Math.PI * 2); ctx.fill();
+       }
+       ctx.restore();
+     }
+diff --git a/src/game/patch.ts b/src/game/patch.ts
+index 28b0cc7..287ca13 100644
+--- a/src/game/patch.ts
++++ b/src/game/patch.ts
+@@ -2,7 +2,7 @@
+    Patch-Dateien der aktuellen Sitzung (Inhalt der UFO-/Schlitten-Station)
+ 
+    Dieses Modul wird von tools/ufo-bauen.mjs erzeugt. Das Menü oben rechts
+-   bietet LCL-TV-Routine-Malfreude-153.zip, die TXT-Datei und die Code-Vorschau an.
++   bietet LCL-Einzug-Klick-Tueren-Werkzeuge-161.zip, die TXT-Datei und die Code-Vorschau an.
+    ======================================================================= */
+ 
+ export interface PatchDatei {
+@@ -11,8 +11,8 @@ export interface PatchDatei {
+   inhalt: string;
+ }
+ 
+-export const PATCH_KURZ = "TV-Routine-Malfreude";
+-export const PATCH_NUMMER = 153;
++export const PATCH_KURZ = "Einzug-Klick-Tueren-Werkzeuge";
++export const PATCH_NUMMER = 161;
+ export const PATCH_ZIP =
+   `LCL-${PATCH_KURZ}-${String(PATCH_NUMMER).padStart(2, "0")}.zip`;
+ export const PATCH_TXT =
+diff --git a/src/game/postfrosch.ts b/src/game/postfrosch.ts
+index 3c1b006..6330bd0 100644
+--- a/src/game/postfrosch.ts
++++ b/src/game/postfrosch.ts
+@@ -179,12 +179,13 @@ export class Postfrosch {
+     return this.tuer < 0.001 && this.froschImFenster();
+   }
+ 
+-  start() {
++  start(geparkt = false) {
+     if (this.aktiv) return;
+-    this.phase = "anfahrt";
++    this.phase = geparkt ? "aussteigen" : "anfahrt";
+     this.pt = 0;
+     this.walk = 0;
+-    this.wagenX = -WAGEN_L - 40;
++    this.wagenX = geparkt ? PARK_X : -WAGEN_L - 40;
++    this.fx = geparkt ? AN_FAHRERTUER : 0;
+     this.schiebe = 0;
+     this.fahrerTuer = 0;
+     this.tuer = 0;
+@@ -195,7 +196,15 @@ export class Postfrosch {
+     this.klopfT = -1;
+     this.geklopft = false;
+     this.auspuff = [];
+-    this.motor(true);
++    if (geparkt) sfx.autotuer(); else this.motor(true);
++  }
++
++  /** Einzugs-Probe neu starten, ohne ein bereits abgelegtes Paket zu löschen. */
++  abbrechen() {
++    this.motor(false);
++    this.phase = null; this.pt = 0; this.schiebe = 0; this.tuer = 0; this.fahrerTuer = 0;
++    this.paketBeiFrosch = false; this.paketImWagen = true; this.abholung = null;
++    this.blaseT = -1; this.klopfT = -1; this.auspuff = [];
+   }
+ 
+   private motor(an: boolean) {
+diff --git a/src/game/steine.ts b/src/game/steine.ts
+index 0f6af77..7e468e3 100644
+--- a/src/game/steine.ts
++++ b/src/game/steine.ts
+@@ -36,7 +36,7 @@ export type TvSteinArt = `tv_${TVSendungId}`;
+ 
+ export type SteinArt =
+   | "wach" | "traum" | "horror" | "weihnacht" | "advent"
+-  | "bote" | "kranz" | "nikolaus" | "bett" | "ezbett" | "aufsteh" | "ezaufsteh" | "kaffee" | "ezkaffee"
++  | "bote" | "kranz" | "nikolaus" | "tag1" | "bett" | "ezbett" | "aufsteh" | "ezaufsteh" | "kaffee" | "ezkaffee"
+   | "morgenroutine" | "zaehne" | "pfannengericht" | "topfgericht" | "fertigpizza"
+   | TvSteinArt
+   | RaumSteinArt;
+@@ -126,6 +126,10 @@ export const KIES_PLAETZE: readonly { x: number; y: number; hit: Rect4 }[] = [
+ export const KRANZ_STEIN = KIES_PLAETZE[0];
+ export const STEIN_D = KIES_PLAETZE[1];
+ export const NIKOLAUS_STEIN = KIES_PLAETZE[2];
++/** Einzug / Tag 1: freier Platz rechts unten im Erdreich, getrennt von den Koch- und TV-Steinen. */
++export const TAG1_STEIN = { x: 318, y: 550, hit: [304, 536, 28, 28] as Rect4 };
++/** Derselbe sichtbare Stein; beide Namen bleiben als Kennung nutzbar. */
++export const EINZUG_STEIN = TAG1_STEIN;
+ 
+ /** Feste Zuordnung der 9 Kiesplätze zu allen Räumen des Hauses. */
+ export const RAUM_STEINE: readonly { art: RaumSteinArt; raum: RenoRaumId; label: string; platz: number }[] = [
+@@ -160,6 +164,7 @@ export const STEIN_NAMEN: Record<SteinArt, string> = {
+   bote: "Post",
+   kranz: "Kranz",
+   nikolaus: "Nikolaus",
++  tag1: "Einzug · Tag 1",
+   bett: "Bett",
+   ezbett: "EZ-Bett",
+   aufsteh: "Aufsteh",
+@@ -203,7 +208,7 @@ export interface SteinSlot {
+   hit: Rect4;
+   label: string;
+   /** Rufsteine lösen statt eines Weltwechsels eine Aktion oder Raum-Renovierung aus. */
+-  aktion?: "post" | "kranz" | "nikolaus" | "abend" | "abendEZ" | "aufsteh" | "aufstehEZ" | "kaffee" | "kaffeeEZ" | "morgen" | "zaehne" | "kochPfanne" | "kochTopf" | "kochPizza" | TvSteinArt | RaumSteinArt;
++  aktion?: "post" | "kranz" | "nikolaus" | "tag1" | "einzug" | "abend" | "abendEZ" | "aufsteh" | "aufstehEZ" | "kaffee" | "kaffeeEZ" | "morgen" | "zaehne" | "kochPfanne" | "kochTopf" | "kochPizza" | TvSteinArt | RaumSteinArt;
+   /** Zugehöriger Raum für die Renovierungssteine im linken Kiesteil. */
+   raum?: RenoRaumId;
+   /** Zugehörige TV-Sendung für die TV-Kontrollsteine. */
+@@ -265,7 +270,10 @@ export function steinSlots(welt: WeltId): SteinSlot[] {
+     ...KIES_PLAETZE[r.platz], art: r.art, ziel: welt, label: r.label,
+     aktion: r.art, raum: r.raum, kies: true,
+   }));
+-  return [...wechsel, ...advent, ...ereignisse, ...routine, ...tvSteine, ...raeume];
++  const tag1: SteinSlot[] = welt === "adventshaus"
++    ? [{ ...TAG1_STEIN, art: "tag1", ziel: welt, label: STEIN_NAMEN.tag1, aktion: "tag1" }]
++    : [];
++  return [...wechsel, ...advent, ...ereignisse, ...routine, ...tvSteine, ...raeume, ...tag1];
+ }
+ 
+ export function steinAn(slots: SteinSlot[], x: number, y: number): SteinSlot | null {
+@@ -291,6 +299,7 @@ const FARBEN: Record<SteinArt, { main: string; edge: string; glow: string }> = {
+   horror: { main: "#2b1a26", edge: "#ff6a3c", glow: "rgba(255,98,52,.26)" },
+   weihnacht: { main: "#7a242c", edge: "#f5d36c", glow: "rgba(255,210,110,.26)" },
+   kranz: { main: "#24402f", edge: "#f4d489", glow: "rgba(244,212,137,.26)" },
++  tag1: { main: "#7042aa", edge: "#f2caff", glow: "rgba(196,126,255,.48)" },
+   advent: { main: "#2f5a3d", edge: "#ffd98a", glow: "rgba(255,217,138,.28)" },
+   bote: { main: "#2c5674", edge: "#9fe0a8", glow: "rgba(150,230,170,.22)" },
+   nikolaus: { main: "#805046", edge: "#f3d59a", glow: "rgba(244,202,125,.28)" },
+@@ -650,8 +659,28 @@ function drawTvStein(c: C, kind: TvSteinArt, t: number, px: number, py: number)
+   c.restore();
+ }
+ 
++/** Einzug: ein eigener violetter Stein, mit großer 1 und Haus-Symbol. */
++export function drawEinzugStein(c: C, t = 0, x = TAG1_STEIN.x, y = TAG1_STEIN.y) {
++  const { main, edge, glow } = FARBEN.tag1;
++  c.save();
++  const g = c.createRadialGradient(x, y, 2, x, y, 21);
++  g.addColorStop(0, glow); g.addColorStop(1, "rgba(196,126,255,0)");
++  c.fillStyle = g; c.beginPath(); c.arc(x, y, 21, 0, Math.PI * 2); c.fill();
++  c.fillStyle = "rgba(10,12,16,.42)"; c.beginPath(); c.ellipse(x, y + 12, 13, 3, 0, 0, Math.PI * 2); c.fill();
++  c.fillStyle = main; c.beginPath(); c.roundRect(x - 12.5, y - 12.5, 25, 25, 6); c.fill();
++  c.fillStyle = "rgba(255,255,255,.13)"; c.beginPath(); c.roundRect(x - 10, y - 11, 20, 5.2, 2.5); c.fill();
++  c.strokeStyle = edge; c.lineWidth = 1.5; c.globalAlpha = .92 + Math.sin(t * 1.7) * .08;
++  c.beginPath(); c.roundRect(x - 12.5, y - 12.5, 25, 25, 6); c.stroke(); c.globalAlpha = 1;
++  c.fillStyle = "#fff2ff";
++  c.beginPath(); c.moveTo(x - 3, y - 6); c.lineTo(x, y - 9); c.lineTo(x + 2, y - 9); c.lineTo(x + 2, y + 2); c.lineTo(x + 4, y + 2); c.lineTo(x + 4, y + 4); c.lineTo(x - 3, y + 4); c.lineTo(x - 3, y + 2); c.lineTo(x - 1, y + 2); c.lineTo(x - 1, y - 5); c.lineTo(x - 3, y - 4); c.closePath(); c.fill();
++  c.strokeStyle = "#ffd98a"; c.lineWidth = 1.2; c.lineCap = "round"; c.lineJoin = "round";
++  c.beginPath(); c.moveTo(x - 8, y - 1); c.lineTo(x - 4, y - 5); c.lineTo(x - 1, y - 2); c.moveTo(x - 7, y - 1); c.lineTo(x - 7, y + 5); c.lineTo(x - 1, y + 5); c.stroke();
++  c.restore();
++}
++
+ /** Halb eingegrabener Stein; Symbol und Farbe zeigen eindeutig, wohin er führt. */
+ export function drawStein(c: C, kind: SteinArt, t = 0, px: number = STEIN.x, py: number = STEIN.y) {
++  if (kind === "tag1") { drawEinzugStein(c, t, px, py); return; }
+   if (RAUM_STEIN_SET.has(kind)) {
+     drawSteinKern(c, kind, t, px, py);
+     return;
+diff --git a/src/game/zahnpflege.ts b/src/game/zahnpflege.ts
+index e112494..d926e0c 100644
+--- a/src/game/zahnpflege.ts
++++ b/src/game/zahnpflege.ts
+@@ -21,6 +21,17 @@ export const ZAHN_STAND = { schrank: 17, becken: 4 } as const;
+ /** Die Tube liegt im Spiegelschrank vorn rechts, in Reichweite der vorderen Hand. */
+ const TUBE_X = 24;
+ const AM_BECKEN: readonly Zahnschritt[] = ["zPutzen", "zGurgeln", "zSpucken", "zHahnAuf", "zWaschen", "zHahnZu", "zHandWasser", "zMundSpucken"];
++/** Helles Violett für die Kontaktlinsen, die Iris und die passenden Deckel. */
++export const LINSEN_VIOLETT = "#b98af0";
++
++/** Kleine Seitenkorrektur am Schrank: jede Hand erreicht ihr Fach ohne den Arm zu strecken. */
++export function zahnStandX(ph: Zahnschritt, x: number): number {
++  if (AM_BECKEN.includes(ph)) return x + ZAHN_STAND.becken;
++  if (ph === "zNehmen" || ph === "zZurueck") return x + 10;
++  if (ph === "zTube" || ph === "zPaste" || ph === "zTubeZurueck") return x + 21;
++  if (ph === "zMundNehmen" || ph === "zMundSpuelen" || ph === "zMundZurueck") return x + 24;
++  return x + ZAHN_STAND.schrank;
++}
+ 
+ /** Morgens: Bürste, Wasser aus der Hand, dann das mintfarbene Mundwasser – in dieser Reihenfolge. */
+ export const ZAHN_MORGEN: readonly string[] = [
+@@ -44,10 +55,10 @@ type PutzArt = "quer" | "kreise" | "hinten" | "spucken";
+ /** Art, Sekunden, Tempo (Bürstenstriche je Sekunde) */
+ type Putzschritt = readonly [PutzArt, number, number];
+ const PUTZ_LANG: readonly Putzschritt[] = [
+-  ["quer", 8, 2.4], ["kreise", 6, 1.2], ["quer", 5, 1.6], ["hinten", 7, 2.2], ["spucken", 4.5, 0],
+-  ["kreise", 5, 1.5], ["quer", 7, 2.9], ["hinten", 6, 1.8], ["quer", 5, 2.2], ["spucken", 4.5, 0],
++  ["quer", 8, 2.4], ["kreise", 6, 1.2], ["quer", 5, 1.6], ["hinten", 7, 2.2], ["spucken", 6.5, 0],
++  ["kreise", 5, 1.5], ["quer", 7, 2.9], ["hinten", 6, 1.8], ["quer", 5, 2.2], ["spucken", 6.5, 0],
+ ];
+-const PUTZ_KURZ: readonly Putzschritt[] = [["quer", 2.2, 2.5], ["kreise", 1.7, 1.3], ["spucken", 1.6, 0], ["quer", 1.6, 2.8]];
++const PUTZ_KURZ: readonly Putzschritt[] = [["quer", 1.8, 2.5], ["kreise", 1.4, 1.3], ["spucken", 2.7, 0], ["quer", 1.4, 2.8]];
+ /** Bürstenkopf gegenüber der Hand, wenn die Bürste nach links in den Mund zeigt (Winkel PUTZ_WINKEL). */
+ const PUTZ_WINKEL = -3.24;
+ 
+@@ -91,7 +102,7 @@ function putzVersatz(art: PutzArt, zeit: number, f: number): Pt {
+ 
+ export function zahnbild(ph: Zahnschritt, t: number, x: number, f: number, dauer: number = ZAHN_TAKTE[ph], drehung = 0) {
+   const p = Math.min(1, t / dauer);
+-  const st = x + (AM_BECKEN.includes(ph) ? ZAHN_STAND.becken : ZAHN_STAND.schrank);
++  const st = zahnStandX(ph, x);
+   // Ruhestellung beider Hände, je auf ihrer eigenen Körperseite, mit fast gestrecktem Arm.
+   const ruheNah: Pt = [st + 6.2, f - 20.5], ruheFern: Pt = [st - 6.2, f - 20.5];
+   // Am Becken hält die vordere Hand die Bürste locker an der Seite.
+@@ -106,7 +117,7 @@ export function zahnbild(ph: Zahnschritt, t: number, x: number, f: number, dauer
+   const knauf: Pt = [x + 13, f - 40], strahl: Pt = [x + 17.6, f - 37.2];
+   // Das mintfarbene Mundwasser steht im Spiegelschrank rechts neben der Tube.
+   const flasche: Pt = [x + 26.5, f - 52.2];
+-  let flascheHand = false, handWasser = 0, nicken = 0;
++  let flascheHand = false, handWasser = 0, nicken = 0, zwRuecken = false, spuelt = false;
+   // r = Hand mit der Bürste, l = die andere Hand; buersteNah: Bürste im vorderen Arm (sonst im hinteren).
+   let r: Pt = halten, l: Pt = ruheFern, buersteNah = true, winkel = -.35, neigung = 0, tubeWinkel = 1.45;
+   let fluss = 0, schaum = 0, belag = 0, tropfen: number | null = null, strich = 0, spuckt = 0, putzt = false;
+@@ -152,25 +163,45 @@ export function zahnbild(ph: Zahnschritt, t: number, x: number, f: number, dauer
+         const uebergang = Math.min(.45, s.len * .3), k = glatt(s.tau / uebergang);
+         if (k < 1) v = mische(putzVersatz(s.vorige[0], s.vorigeLen, s.vorige[2]), v, k);
+       }
+-      // Zwischendurch ausspucken: Bürste neben dem Gesicht, über das Becken beugen, danach weiterputzen.
+-      let aus = 0;
+-      if (s.art === "spucken") {
+-        aus = glatt(s.tau / (s.len * .25)) * (1 - glatt((s.tau - s.len * .75) / (s.len * .25)));
+-        neigung = aus;
+-        if (s.tau >= s.len * .42 && s.tau <= s.len * .68) tropfen = (s.tau - s.len * .42) / (s.len * .26);
+-        tropfenVon = [st + 2.5, f - 41.5]; tropfenNach = [x + 15, f - 36.6];
+-      }
+       const kopf = dreh([7.2, -2.1], PUTZ_WINKEL);
+       const amZahn: Pt = [mund[0] - kopf[0] + v[0], mund[1] - kopf[1] + v[1]];
+       // Ansetzen über die Seite, damit der Ellbogen außen bleibt.
+       const seite: Pt = [st + 13.5, f - 31];
+-      const ziel = mische(amZahn, [st + 9.5, f - 40.5], aus);
+-      r = amMund < .5 ? weg(halten, seite, amMund * 2) : weg(seite, ziel, (amMund - .5) * 2);
+-      const wMund = PUTZ_WINKEL + .04 * Math.sin(t * 2.3) * (1 - aus);
+-      winkel = zahl(1.45, zahl(wMund, -1.9, aus), amMund);
++      let aus = 0;
++      if (s.art === "spucken") {
++        // Zwischendurch dreht sie sich zum Wasserhahn, dreht auf, schöpft Wasser,
++        // spült sich den Mund aus, beugt sich vor, spuckt aus und dreht wieder zu.
++        const q = s.len > 0 ? s.tau / s.len : 0;
++        zwRuecken = q >= 0.06 && q <= 0.94;
++        const hahnPkt: Pt = [knauf[0] - 1.2, knauf[1] + 0.6];
++        const wasserPkt: Pt = [strahl[0] + 1.4, f - 37.8];
++        const spuelMund: Pt = [st + 5.2, f - 43.2];
++        const beckenHalt: Pt = [st + 9.5, f - 40.5];
++        const ziel: Pt = q < 0.16 ? weg(amZahn, hahnPkt, q / 0.16)
++          : q < 0.30 ? weg(hahnPkt, wasserPkt, (q - 0.16) / 0.14)
++          : q < 0.45 ? weg(wasserPkt, spuelMund, (q - 0.30) / 0.15)
++          : q < 0.76 ? weg(spuelMund, beckenHalt, Math.min(1, (q - 0.45) / 0.10))
++          : q < 0.90 ? (q < 0.83 ? weg(beckenHalt, hahnPkt, (q - 0.76) / 0.07) : hahnPkt)
++          : weg(hahnPkt, amZahn, (q - 0.90) / 0.10);
++        r = amMund < .5 ? weg(halten, seite, amMund * 2) : weg(seite, ziel, (amMund - .5) * 2);
++        fluss = glatt((q - 0.11) / 0.07) * (1 - glatt((q - 0.81) / 0.07));
++        handWasser = glatt((q - 0.22) / 0.08) * (1 - glatt((q - 0.43) / 0.06));
++        nicken = -0.35 * glatt((q - 0.34) / 0.06) * (1 - glatt((q - 0.45) / 0.05));
++        spuelt = q >= 0.34 && q <= 0.46;
++        aus = glatt((q - 0.45) / 0.07) * (1 - glatt((q - 0.74) / 0.07));
++        neigung = aus;
++        if (q >= 0.50 && q <= 0.74) tropfen = (q - 0.50) / 0.24;
++        tropfenVon = [st + 2.8, f - 41.5]; tropfenNach = [x + 16, f - 36.6];
++        const wMund = PUTZ_WINKEL;
++        winkel = zahl(1.45, zahl(wMund, -0.55, glatt(q / 0.14) * (1 - glatt((q - 0.88) / 0.12))), amMund);
++      } else {
++        r = amMund < .5 ? weg(halten, seite, amMund * 2) : weg(seite, amZahn, (amMund - .5) * 2);
++        const wMund = PUTZ_WINKEL + .04 * Math.sin(t * 2.3);
++        winkel = zahl(1.45, wMund, amMund);
++      }
+       const aufbau = s.kurz ? .7 : 2.6, basis = glatt((t - ein) / aufbau);
+-      schaum = s.art === "spucken" ? basis * (1 - .72 * glatt((s.tau - s.len * .38) / (s.len * .14)))
+-        : s.spuckEnde !== null ? basis * Math.min(1, .28 + .72 * glatt((t - s.spuckEnde) / aufbau)) : basis;
++      schaum = s.art === "spucken" ? basis * (1 - .85 * glatt((s.tau - s.len * .36) / (s.len * .14)))
++        : s.spuckEnde !== null ? basis * Math.min(1, .15 + .85 * glatt((t - s.spuckEnde) / aufbau)) : basis;
+       belag = 1 - .65 * schaum;
+       putzt = amMund > .9 && s.art !== "spucken";
+       strich = Math.floor(2 * s.zyklen);
+@@ -253,18 +284,23 @@ export function zahnbild(ph: Zahnschritt, t: number, x: number, f: number, dauer
+     }
+   }
+   void buersteNah; void uebergabe; // frühere Armwechsel entfallen: die Bürste bleibt in einer Hand
+-  // Der Schaum ist bewusster sparsam: ein Drittel weniger als früher.
+-  const schaumWeniger = schaum * (2 / 3);
++  // Schaum nochmals um 30 % minimiert.
++  const schaumWeniger = schaum * (2 / 3) * 0.7;
++  const rueckenAktiv = ph !== "zPutzen" || zwRuecken || drehung > 0.5;
++  // Der rechte Ellbogen zeigt bei tiefer Hand nach außen, nicht quer in den Körper.
++  // Der linke Arm ist spiegelbildlich; beim Putzen bleibt der rechte Ellbogen unten.
++  const ellbogen = r[1] > f - 34 ? -1 : 1;
++  const ellbogenFrei = l[1] > f - 34 ? 1 : -1;
+   return { r, l, p, ph, t, winkel, neigung: neigung + nicken * 0.5, buersteHand,
+     /** Die Bürste bleibt in jedem Schritt in derselben Hand (nie mehr zwischen den Armen springen). */
+     buersteNah: true as boolean, tubeHand, tubeWinkel, fluss,
+     schaum: schaumWeniger, belag: belag > 0 ? Math.min(belag, 1 - schaumWeniger * 0.35) : belag,
+-    tropfen, tropfenVon, tropfenNach, strich, spuckt, putzt,
+-    /** Mouthwater: Flasche in der Hand, Wasser in der hohlen Hand, Rücken zum Spieler. */
+-    flascheHand, handWasser, ruecken: drehung > 0.5,
++    tropfen, tropfenVon, tropfenNach, strich, spuckt, putzt, spuelt,
++    /** Am Spiegelschrank und beim Ausspülen am Wasserhahn steht Luni abgewandt; nur zum Zähneputzen schaut sie in die Kamera. */
++    flascheHand, handWasser, ruecken: rueckenAktiv,
+     /** Beide Ellbogen knicken nach außen und unten; kein Arm greift quer über den Körper. */
+-    ellbogen: 1 as 1 | -1, ellbogenFrei: 1 as 1 | -1,
+-    frontal: (ph === "zPutzen" || ph === "zGurgeln") && drehung < 0.5 };
++    ellbogen: ellbogen as 1 | -1, ellbogenFrei: ellbogenFrei as 1 | -1,
++    frontal: ph === "zPutzen" && !rueckenAktiv };
+ }
+ export type Zahnbild = ReturnType<typeof zahnbild>;
+ 
+@@ -383,8 +419,8 @@ export function zahnHandobjekte(c: C, z: Zahnbild, nah: Pt, fern: Pt, _x: number
+ /** Lila Kontaktlinse: kleine durchscheinende Kuppel. */
+ export function zeichneLinse(c: C, x: number, y: number, groesse = 1) {
+   c.save(); c.translate(x, y); c.scale(groesse, groesse);
+-  c.fillStyle = "rgba(154,107,214,.85)"; c.beginPath(); c.ellipse(0, 0, 1.5, 1.05, 0, 0, tau); c.fill();
+-  c.fillStyle = "rgba(235,220,255,.8)"; c.beginPath(); c.ellipse(-.4, -.3, .6, .35, 0, 0, tau); c.fill();
++  c.fillStyle = "rgba(185,138,240,.92)"; c.beginPath(); c.ellipse(0, 0, 1.5, 1.05, 0, 0, tau); c.fill();
++  c.fillStyle = "rgba(245,230,255,.9)"; c.beginPath(); c.ellipse(-.4, -.3, .6, .35, 0, 0, tau); c.fill();
+   c.restore();
+ }
+ /** Aufbewahrungsdose: weißes Gehäuse, lila Deckel; `offen` 0..1 klappt den Deckel auf. */
+@@ -396,7 +432,7 @@ export function zeichneLinsenDose(c: C, x: number, y: number, offen = 0, mitLins
+   if (mitLinse && offen > 0.5) { zeichneLinse(c, -1.7, -.2, .8); zeichneLinse(c, 1.7, -.2, .8); }
+   // Der Deckel klappt nach hinten und liegt dann flach hinter der Dose (kein senkrechter Balken vor dem Gesicht).
+   c.save(); c.translate(0, -2.2 - offen * 1.0); c.scale(1, 1 - 0.62 * offen);
+-  rund(c, -3.6, -1.8, 7.2, 1.9, .8, offen > 0.5 ? "#7f55b8" : "#9a6bd6");
++  rund(c, -3.6, -1.8, 7.2, 1.9, .8, offen > 0.5 ? "#a878e3" : LINSEN_VIOLETT);
+   if (offen < 0.5) { c.fillStyle = "rgba(255,255,255,.35)"; c.fillRect(-3, -1.5, 4.2, .5); }
+   c.restore();
+   c.restore();
+@@ -406,8 +442,8 @@ export function zeichneLinsenFlasche(c: C, x: number, y: number, winkel = 0) {
+   c.save(); c.translate(x, y); c.rotate(winkel);
+   rund(c, -1.7, -3.2, 3.4, 6.4, 1.1, "#cfe3f5");
+   rund(c, -1.4, -.8, 2.8, 2.8, .6, "#ffffff");
+-  c.fillStyle = "#9a6bd6"; c.fillRect(-.7, 0, 1.4, .6);
+-  rund(c, -1.0, -4.6, 2.0, 1.7, .5, "#9a6bd6");
++  c.fillStyle = LINSEN_VIOLETT; c.fillRect(-.7, 0, 1.4, .6);
++  rund(c, -1.0, -4.6, 2.0, 1.7, .5, LINSEN_VIOLETT);
+   c.restore();
+ }
+ /** Platz von Dose und Flasche im Spiegelschrank (Weltkoordinaten bei SINK_X = x, Boden f). */
+diff --git a/tools/test-abendroutine.mjs b/tools/test-abendroutine.mjs
+index c83a038..880741d 100644
+--- a/tools/test-abendroutine.mjs
++++ b/tools/test-abendroutine.mjs
+@@ -56,7 +56,7 @@ for (const dauer of [G.ZAHN_TAKTE.zPutzen, G.ZAHN_PROBE.zPutzen]) for (let t = 0
+   const r = G.luniRigBauen(636, 324, { state: "idle", t, face: 1, scale: 1.08, handKontakt: true,
+     handTarget2: z.r, handElbow2: z.ellbogen });
+   const e = r.armNear.elbow, h = r.armNear.hand;
+-  assert.ok(z.frontal && e[0] > .5, "Putzarm: der Ellbogen knickt nie über die Körpermitte nach innen");
++  assert.ok((z.frontal || z.ruecken) && e[0] > .5, "Putzarm: der Ellbogen knickt nie über die Körpermitte nach innen");
+   if (z.putzt) assert.ok(e[0] > 6 && e[1] > -38.5 && e[1] > h[1] + 3, "am Mund: Ellbogen aussen, etwa auf Schulterhoehe und deutlich unter der Hand");
+   assert.ok(Math.abs(Math.hypot(e[0] - 3.4, e[1] + 34) - 8.2) < 1e-6);
+   assert.ok(Math.abs(Math.hypot(e[0] - h[0], e[1] - h[1]) - 8.4) < 1e-6);
+@@ -88,7 +88,7 @@ function durchlauf(h, starten = true) {
+     if (z) {
+       assert.ok(h.glassesOn && !h.glassesInSink && h.cabinetOpen > .99);
+       if (z.ph === "zPaste") mitTube ||= z.tubeHand && z.buersteHand && z.belag > .5;
+-      if (z.ph === "zPutzen") schaum ||= z.schaum > .6; // Schaum ist um ein Drittel reduziert: Spitze liegt bei 2/3
++      if (z.ph === "zPutzen") schaum ||= z.schaum > .4; // Schaum nochmals um 30 % minimiert: Spitze liegt bei 7/15
+       if (z.ph === "zWaschen") gewaschen ||= z.buersteHand && z.fluss === 1 && z.belag === 0;
+       if (z.ph === "zZurueck") assert.equal(z.fluss, 0);
+     }
+diff --git a/tools/test-badroutine.mjs b/tools/test-badroutine.mjs
+index f6fd700..0ec3bc7 100644
+--- a/tools/test-badroutine.mjs
++++ b/tools/test-badroutine.mjs
+@@ -4,7 +4,7 @@ import { build } from "esbuild";
+ const b = await build({ stdin: { contents: `export { House } from './src/game/house';
+   export * from './src/game/zahnpflege'; export * from './src/game/duschprogramm';
+   export * from './src/game/abendzeiten'; export { DuschKlang } from './src/game/audio/dusche';
+-  export { luniRigBauen } from './src/game/luni'; export { sfx } from './src/game/audio';`, resolveDir: process.cwd() },
++  export { drawLuni, luniRigBauen, LUNI_COLORS } from './src/game/luni'; export { sfx } from './src/game/audio';`, resolveDir: process.cwd() },
+   bundle: true, write: false, format: "esm", platform: "node" });
+ const G = await import(`data:text/javascript;base64,${Buffer.from(b.outputFiles[0].text).toString("base64")}`);
+ let n = 0;
+@@ -13,10 +13,26 @@ const X = 632, F = 324, SKALA = 1.08, ARM = (8.2 + 8.4) * SKALA;
+ const STAND = { becken: X + G.ZAHN_STAND.becken, schrank: X + G.ZAHN_STAND.schrank };
+ const amBecken = ["zPutzen", "zGurgeln", "zSpucken", "zHahnAuf", "zWaschen", "zHahnZu", "zHandWasser", "zMundSpucken"];
+ 
++function zeichenAufnahme() {
++  const formen = [], pfad = [];
++  const grund = { fillStyle: "", strokeStyle: "", globalAlpha: 1,
++    createLinearGradient() { return { addColorStop() {} }; }, createRadialGradient() { return { addColorStop() {} }; } };
++  const c = new Proxy(grund, { get(o, k) {
++    if (k in o) return o[k];
++    return (...p) => {
++      if (k === "beginPath") pfad.length = 0;
++      if (["moveTo", "lineTo", "quadraticCurveTo", "bezierCurveTo", "arc", "ellipse", "rect"].includes(k)) pfad.push([k, ...p]);
++      if (k === "fill") formen.push({ farbe: o.fillStyle, pfad: pfad.slice() });
++      if (k === "fillRect") formen.push({ farbe: o.fillStyle, pfad: [["rect", ...p]] });
++    };
++  } });
++  return { c, formen };
++}
++
+ test("Zähne: jede Hand erreicht ihr Ziel, ohne quer über den Körper zu greifen", () => {
+   for (const [takte, name] of [[G.ZAHN_TAKTE, "Echtzeit"], [G.ZAHN_PROBE, "Probe"]]) {
+     for (const ph of Object.keys(takte)) {
+-      const lx = amBecken.includes(ph) ? STAND.becken : STAND.schrank;
++      const lx = G.zahnStandX(ph, X);
+       // Beim Griff in den Schrank steht sie auf den Zehenspitzen: die Schultern liegen 3 Einheiten höher.
+       const hub = ["zNehmen", "zTube", "zPaste", "zTubeZurueck", "zMundNehmen", "zMundZurueck", "zZurueck"].includes(ph) ? 3 : 0;
+       for (let t = 0; t <= takte[ph]; t += takte[ph] / 120) {
+@@ -30,7 +46,8 @@ test("Zähne: jede Hand erreicht ihr Ziel, ohne quer über den Körper zu greife
+         if (!hub) assert.ok(zielNah[0] >= fern[0], `${name} ${ph}: die vordere Hand greift nie über die andere Schulter hinaus`);
+         if (z.frontal) assert.ok(zielFern[0] <= nah[0], `${name} ${ph}: frontal kreuzt die hintere Hand nicht vor dem Körper`);
+         if (amBecken.includes(ph)) assert.ok(z.buersteNah, `${name} ${ph}: am Becken ist die Bürste in der vorderen Hand`);
+-        assert.equal(z.frontal, ph === "zPutzen" || ph === "zGurgeln", "Arme nur in der Frontalansicht vor dem Körper");
++        assert.equal(z.frontal, ph === "zPutzen" && !z.ruecken, "Nur zum Zähneputzen schaut sie in die Kamera");
++        if (ph !== "zPutzen") assert.equal(z.ruecken, true, `${name} ${ph}: abgewandt am Spiegelschrank bzw. Wasserhahn`);
+       }
+     }
+   }
+@@ -38,6 +55,65 @@ test("Zähne: jede Hand erreicht ihr Ziel, ohne quer über den Körper zu greife
+   assert.ok(voll.r[0] > STAND.becken + 8, "Auswaschen mit der Hand auf der Beckenseite unter dem Strahl");
+ });
+ 
++test("Rechter Ellbogen bleibt außen; linker Ellbogen greift nicht quer durch den Körper", () => {
++  for (const ph of ["zNehmen", "zTube", "zPaste", "zTubeZurueck", "zHahnAuf", "zMundSpuelen", "zMundZurueck", "zZurueck"]) {
++    const d = G.ZAHN_TAKTE[ph];
++    for (const p of [0, .25, .5, .75, 1]) {
++      const z = G.zahnbild(ph, p * d, X, F, d);
++      const lx = G.zahnStandX(ph, X);
++      const hub = ["zNehmen", "zTube", "zPaste", "zTubeZurueck", "zMundZurueck", "zZurueck"].includes(ph) ? 1 : 0;
++      const r = G.luniRigBauen(lx, F, { state: "idle", face: 1, scale: SKALA, handKontakt: true,
++        backReach: z.ruecken, handTarget: z.l, handTarget2: z.r, handElbow: z.ellbogenFrei, handElbow2: z.ellbogen, zehen: hub, bedLean: z.neigung });
++      assert.ok(r.armNear.elbow[0] > 3, `${ph} ${p}: rechter Ellbogen zeigt nach außen (${r.armNear.elbow[0].toFixed(2)})`);
++      if (ph === "zTube" && p === .5) assert.ok(r.armFar.elbow[0] < 0, "linker Ellbogen bleibt auf seiner Seite beim Greifen der Tube");
++    }
++  }
++});
++
++test("Gesicht bleibt vor den Haaren und Kontaktlinsen sind hellviolett", () => {
++  const vorn = zeichenAufnahme();
++  G.drawLuni(vorn.c, 636, 324, { state: "idle", face: 1, expr: "neutral", t: 2.3, scale: SKALA,
++    zahnfrontal: true, mundSchaum: 0, glasses: false, iris: G.LINSEN_VIOLETT, shadow: false });
++  const haar = vorn.formen.map((f, i) => f.farbe === G.LUNI_COLORS.hair ? i : -1).filter(i => i >= 0);
++  const auge = vorn.formen.findIndex(f => f.farbe === "#faf6ec");
++  assert.ok(auge >= 0 && haar.length > 0 && haar.at(-1) < auge, "Haare liegen vor dem Zeichnen der Augen, nicht darüber");
++  assert.ok(vorn.formen.some((f, i) => i > haar.at(-1) && i < auge && f.farbe === G.LUNI_COLORS.skin && f.pfad.some(p => p[0] === "ellipse" && p[3] === 7.3 && p[4] === 6.1)), "die freie Gesichtsebene liegt nach den Haaren und vor den Augen");
++  const seiten = vorn.formen.filter(f => f.farbe === G.LUNI_COLORS.hair && f.pfad.some(p => p[0] === "moveTo" && Math.abs(p[1]) === 8.6 && p[2] === -4.4));
++  assert.equal(seiten.length, 2, "beide Seitensträhnen bleiben vorhanden");
++  for (const s of seiten) assert.ok(s.pfad.some(p => p[0] === "quadraticCurveTo" && Math.abs(p[3]) >= 7.4 && p[4] === -3.4), "die innere Haarsträhne bleibt außerhalb des Gesichts");
++  assert.ok(vorn.formen.some(f => f.farbe === G.LINSEN_VIOLETT), "die Iris zeigt das hellere Violett");
++  const hinten = zeichenAufnahme();
++  G.drawLuni(hinten.c, 636, 324, { state: "idle", face: 1, back: true, expr: "neutral", t: 2.3, scale: SKALA, shadow: false });
++  assert.equal(hinten.formen.some(f => f.farbe === "#faf6ec"), false, "in der Rückenansicht scheint kein Gesicht durch die Haare");
++  const linse = zeichenAufnahme(); G.zeichneLinse(linse.c, 0, 0);
++  assert.ok(linse.formen.some(f => f.farbe === "rgba(185,138,240,.92)"), "die Linse selbst ist heller violett");
++});
++
++test("Zwischendurch beim Zähneputzen: zum Wasserhahn drehen, Mund ausspülen und weiterputzen; am Spiegelschrank immer Rücken", () => {
++  for (const [d, name] of [[G.ZAHN_TAKTE.zPutzen, "Echtzeit"], [G.ZAHN_PROBE.zPutzen, "Probe"]]) {
++    let kameraPutz = false, hahnGedreht = false, wasserOffen = false, handGeschopft = false, ausgespuckt = false, weiterKamera = false;
++    for (let t = 0; t <= d; t += 0.03) {
++      const z = G.zahnbild("zPutzen", t, X, F, d);
++      if (z.putzt && z.frontal && !z.ruecken) {
++        kameraPutz = true;
++        if (ausgespuckt && z.fluss === 0) weiterKamera = true;
++      }
++      if (z.ruecken && !z.frontal) {
++        hahnGedreht = true;
++        if (z.fluss > 0.8) wasserOffen = true;
++        if (z.handWasser > 0.5) handGeschopft = true;
++        if (z.tropfen !== null) ausgespuckt = true;
++      }
++    }
++    assert.ok(kameraPutz, `${name}: beim Zähneputzen schaut sie in die Kamera`);
++    assert.ok(hahnGedreht, `${name}: zwischendurch dreht sie sich zum Wasserhahn`);
++    assert.ok(wasserOffen, `${name}: dreht zwischendurch den Wasserhahn auf`);
++    assert.ok(handGeschopft, `${name}: schöpft zwischendurch Wasser zum Mundausspülen`);
++    assert.ok(ausgespuckt, `${name}: spuckt das Spülwasser ins Becken`);
++    assert.ok(weiterKamera, `${name}: dreht den Hahn wieder zu und putzt mit Blick in die Kamera weiter`);
++  }
++});
++
+ test("Zähne putzen: links und rechts, kreisen, hinten, zwischendurch ausspucken und weiter", () => {
+   const d = G.ZAHN_TAKTE.zPutzen;
+   const quer = [], spucken = [];
+@@ -174,4 +250,27 @@ test("Haare bürsten in Echtzeit 60–80 s, einschließlich Zurücklegen und Sch
+   }
+ });
+ 
++test("Spiegelschrank-Griffe im Bad: immer Rücken zum Spieler, Kamera-Blick ausschließlich beim Zähneputzen", () => {
++  const h = haus("normal");
++  h.command("stein_zaehne");
++  const schrankSchritte = ["spiegelAuf", "linsenDoseNehmen", "linsenOeffnen", "linsenTropfen", "linsenDoseZurueck",
++    "kaemmenNehmen", "spiegelZuMitBuerste", "kaemmenSchrankAuf", "kaemmenZurueck", "spiegelZu"];
++  const gesehenBack = new Set();
++  for (let i = 0; i < 20000 && h.kAblauf; i++) {
++    h.update(0.05);
++    const w = h.kAblauf?.schritte[h.kAblauf.i]?.was ?? "";
++    if (schrankSchritte.includes(w) && h.kAblauf?.gestartet && h.kPose) {
++      assert.equal(h.kPose.back, true, `${w}: Rücken zum Spieler am Spiegelschrank`);
++      gesehenBack.add(w);
++    }
++    if (h.zahnMorgen && h.kAblauf?.gestartet) {
++      const ph = h.zahnMorgen.ph;
++      assert.ok(Math.abs(h.lx - G.zahnStandX(ph, X)) < .8, `${ph}: Luni steht wirklich am passenden Griff (${h.lx})`);
++    }
++    if (h.kPose?.frontal) assert.fail(`Unerwarteter Kamera-Blick in Schritt ${w}`);
++  }
++  for (const s of schrankSchritte) assert.ok(gesehenBack.has(s), `Spiegelschrank-Schritt ${s} wurde geprüft`);
++  assert.equal(h.linsenIn, true, "Lila Kontaktlinsen sind eingesetzt");
++});
++
+ console.log(`\n${n} Bad-Tests bestanden.`);
+diff --git a/tools/test-einzug.mjs b/tools/test-einzug.mjs
+new file mode 100644
+index 0000000..de64665
+--- /dev/null
++++ b/tools/test-einzug.mjs
+@@ -0,0 +1,177 @@
++import assert from "node:assert/strict";
++import { build } from "esbuild";
++
++const b = await build({ stdin: { resolveDir: process.cwd(), contents: `
++  export * from './src/game/einzug';
++  export { House } from './src/game/house';
++  export { steinSlots, steinAn, drawStein, TAG1_STEIN, EINZUG_STEIN } from './src/game/steine';
++  export { sfx } from './src/game/audio';
++` }, bundle: true, write: false, format: "esm", platform: "node", logLevel: "silent" });
++const G = await import(`data:text/javascript;base64,${Buffer.from(b.outputFiles[0].text).toString("base64")}`);
++const speicher = new Map();
++globalThis.localStorage = { getItem: (k) => speicher.get(k) ?? null, setItem: (k, v) => speicher.set(k, v) };
++const flaeche = () => ({ width: 960, height: 600, parentElement: { clientWidth: 960, clientHeight: 600 }, style: {}, getContext: () => ({}) });
++globalThis.document = { createElement: flaeche, visibilityState: "visible" };
++globalThis.window = { devicePixelRatio: 1 };
++let n = 0;
++function test(name, fn) { fn(); n++; console.log(`OK  ${name}`); }
++const haus = () => new G.House(flaeche(), { welt: "adventshaus", clock: { year: 2026, month: 12, day: 1, hour: 15, min: 0 } });
++
++function canvas() {
++  const c = { fillStyle: "", strokeStyle: "", globalAlpha: 1, lineWidth: 1,
++    createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }),
++    drawImage() {}, setTransform() {}, clearRect() {}, measureText: (t) => ({ width: t.length * 6 }),
++  };
++  return new Proxy(c, { get(o, k) { return k in o ? o[k] : () => {}; } });
++}
++
++test("Einzug · Tag 1: eigener violetter Stein, sichtbar und ohne Überlappung", () => {
++  for (const w of ["normal", "traum", "gruesel", "weihnacht"]) assert.equal(G.steinSlots(w).some(s => s.aktion === "tag1"), false, w);
++  const slots = G.steinSlots("adventshaus"), s = slots.find(s => s.aktion === "tag1");
++  assert.equal(s.label, "Einzug · Tag 1"); assert.equal(s.art, "tag1"); assert.deepEqual(s.hit, G.TAG1_STEIN.hit);
++  assert.deepEqual(G.EINZUG_STEIN, G.TAG1_STEIN); assert.deepEqual([s.x, s.y], [318, 550]);
++  assert.ok(s.hit[2] >= 24 && s.hit[3] >= 24 && s.hit[1] + s.hit[3] <= 570, "Sicherheitsbereich auch am unteren Rand");
++  assert.equal(G.steinAn(slots.filter(x => x !== s), s.x, s.y), null, "kein anderer Stein verdeckt das Ziel");
++  const h = haus(); const st = h.steinUnter(s.x, s.y);
++  assert.equal(st.id, "stein_tag1"); assert.equal(st.label, "Einzug · Tag 1");
++  assert.ok(h.steinStationen.includes(st), "per Tastatur benannt und erreichbar");
++  const zeichnungen = [], ziel = { fillStyle: "", strokeStyle: "", globalAlpha: 1, lineWidth: 1,
++    createRadialGradient: () => ({ addColorStop() {} }),
++    roundRect(x, y, w, h) { zeichnungen.push(["round", this.fillStyle, x, y, w, h]); },
++    fill() { zeichnungen.push(["fill", this.fillStyle]); },
++  };
++  const c = new Proxy(ziel, { get(o, k) { return k in o ? o[k] : () => {}; } });
++  G.drawStein(c, "tag1", 0, s.x, s.y);
++  assert.ok(zeichnungen.some(z => z[0] === "round" && z[1] === "#7042aa" && z[2] === 305.5 && z[3] === 537.5 && z[4] === 25), "violetter, großer Stein an der sichtbaren Position");
++  assert.ok(zeichnungen.some(z => z[0] === "fill" && z[1] === "#fff2ff"), "große helle 1 ist vorhanden");
++});
++
++test("Einzug und Tag 1 starten denselben Ablauf; der Stein ist auch in der vorderen Ebene", () => {
++  speicher.clear(); const h = haus(); h.einzug.fertig();
++  h.command("stein_einzug"); assert.equal(h.einzug.aktiv, true); assert.equal(h.einzug.t, 0);
++  h.einzug.fertig(); h.probeEreignis("einzug"); assert.equal(h.einzug.aktiv, true); assert.equal(h.einzug.t, 0);
++  const c = canvas(), st = h.steinUnter(G.TAG1_STEIN.x, G.TAG1_STEIN.y);
++  assert.equal(st.id, "stein_tag1"); h.steinWechsel(st); assert.equal(h.einzug.aktiv, true);
++  h.dirty = false; h.ctx = c; h.draw();
++  assert.ok(h.steine.some(s => s.art === "tag1"), "der Einzug bleibt während der Szene erreichbar");
++});
++
++test("15 Sekunden leeres Haus und 30 Sekunden Plane; keine vorgezogenen Türchen", () => {
++  const e = new G.Einzug(); e.start();
++  assert.equal(G.EINZUG_LEER_DAUER, 15); assert.equal(G.EINZUG_DAUER, 30);
++  assert.equal(e.leer, true);
++  e.tick(9); assert.equal(e.plane, 0); assert.equal(e.seite, 0);
++  e.tick(6); assert.equal(e.plane, 0); assert.equal(e.t, 15); assert.equal(e.leer, true);
++  e.tick(2); assert.equal(e.plane, 1); assert.equal(e.t, 17);
++  e.tick(25.9); assert.equal(e.moebelDa, false); assert.equal(e.leer, true);
++  e.tick(0.1); assert.equal(e.plane, 1); assert.equal(e.t, 43); assert.equal(e.moebelDa, true); assert.equal(e.leer, false);
++  e.tick(1); assert.equal(e.plane, .5); assert.equal(e.planeUnterkante, 297); assert.equal(e.phase, "lauf");
++  e.tick(1); assert.equal(e.plane, 0); assert.equal(e.phase, "geschenk"); assert.equal(e.leer, false);
++  assert.equal(e.t, 45); assert.equal(e.kranz, false);
++  e.geschenkFertig(); assert.equal(e.phase, "fertig"); assert.equal(e.kranz, true);
++});
++
++test("Luni schaut sich um und läuft genau halb so schnell wie normal", () => {
++  assert.deepEqual(G.einzugRundgang(0, 80), { x: 220, face: -1, moving: false, raum: "Flur" });
++  assert.equal(G.einzugRundgang(1, 80).moving, true);
++  const a = G.einzugRundgang(1.2, 80), b = G.einzugRundgang(2.2, 80);
++  assert.ok(Math.abs((b.x - a.x) - 40) < 1e-6, "40 statt 80 Einheiten pro Sekunde");
++  const z = G.einzugRundgang(15, 80);
++  assert.equal(z.x, 720); assert.equal(z.raum, "Treppenhaus"); assert.equal(z.moving, false);
++  assert.equal(G.einzugRundgang(4.3, 80).moving, false); assert.equal(G.einzugRundgang(7, 80).raum, "Wohnzimmer");
++  assert.equal(G.einzugRundgang(12, 80).raum, "Küche");
++});
++
++test("Neun identische Helfer plus Bote; schnelle Gänge und unterschiedliche Werkzeuge", () => {
++  assert.equal(G.EINZUG_RAEUME.length, 9);
++  assert.equal(new Set(G.EINZUG_RAEUME.map(r => r.id)).size, 9);
++  assert.equal(G.EINZUG_RAEUME.filter(r => r.id === "treppenhaus").length, 1);
++  assert.ok(G.EINZUG_RAEUME.some(r => r.werkzeug === "pressluft"));
++  assert.ok(G.EINZUG_RAEUME.some(r => r.werkzeug === "kettensaege"));
++  assert.ok(G.EINZUG_RAEUME.some(r => r.werkzeug === "schweiss"));
++  assert.ok(G.EINZUG_FROSCH_GANG <= 0.8);
++  const e = new G.Einzug(); e.start();
++  const a = e.hilfeWeg(0, 7.3 + G.EINZUG_FROSCH_GANG / 2);
++  const b = e.hilfeWeg(0, 7.3 + G.EINZUG_FROSCH_GANG);
++  assert.equal(a.x, 95); assert.equal(b, null);
++  assert.equal(e.hilfeWeg(8, 30.8 + 8 * 0.18 + G.EINZUG_FROSCH_GANG / 2).face, -1);
++});
++
++test("Plane verdeckt die Zimmer, die Frösche und Werkzeuge zeichnen ohne Fehler", () => {
++  const e = new G.Einzug(); e.start(); e.tick(22);
++  assert.equal(e.plane, 1); e.drawPlane(canvas()); e.drawAussen(canvas(), {}, false);
++  const z = e.stand(); const f = new G.Einzug(); assert.equal(f.wiederherstellen(z), true); assert.equal(f.t, z.t);
++});
++
++test("Beim Hochziehen ist das Haus schon eingerichtet und der Saum wandert nach oben", () => {
++  const e = new G.Einzug(); e.start(); e.tick(42.95);
++  assert.equal(e.moebelDa, false); assert.equal(e.plane, 1);
++  e.tick(.05); assert.equal(e.moebelDa, true); assert.equal(e.plane, 1); assert.equal(e.phase, "lauf");
++  e.tick(.5); assert.ok(e.plane > .75 && e.plane < 1); assert.ok(e.planeUnterkante < 586 && e.planeUnterkante > 400);
++  e.tick(.5); assert.equal(e.plane, .5); assert.equal(e.planeUnterkante, 297);
++  e.tick(.5); assert.ok(e.plane < .25); assert.ok(e.planeUnterkante < 150);
++  e.tick(.5); assert.equal(e.plane, 0); assert.equal(e.planeUnterkante, 8); assert.equal(e.moebelDa, true);
++  const h = haus(); h.tag1Start(); h.einzug.t = 42.95; h.dirty = false; h.step(.1);
++  assert.equal(h.einzugLeer, false); assert.equal(h.dirty, true, "der eingerichtete Hintergrund wird sofort neu gezeichnet");
++});
++
++test("Werkzeuggeräusche setzen schon beim Herunterrollen ein und bleiben dicht", () => {
++  const e = new G.Einzug(); e.start();
++  assert.deepEqual(e.tick(G.EINZUG_LEER_DAUER - .1), [], "während des leeren Rundgangs noch keine Werkzeuge");
++  const anfang = [];
++  for (let i = 0; i < 30; i++) anfang.push(...e.tick(.05));
++  assert.ok(anfang.includes("plane")); assert.ok(anfang.includes("hochdruck")); assert.ok(anfang.includes("hammer")); assert.ok(anfang.includes("saege")); assert.ok(anfang.includes("pressluft")); assert.ok(anfang.includes("bohrer"));
++  const mehr = [];
++  for (let i = 0; i < 20; i++) mehr.push(...e.tick(.05));
++  const werkzeuge = [...anfang, ...mehr].filter(x => x !== "plane");
++  assert.ok(werkzeuge.length >= 12, `schon nach 2,5 s: ${werkzeuge.length} Werkzeuggeräusche`);
++  assert.ok(new Set(werkzeuge).size >= 7, "mehrere verschiedene Werkzeuge beginnen sofort");
++});
++
++test("Klick startet den Rundgang und die Frösche kommen sichtbar durch die Türen", () => {
++  speicher.clear(); const h = haus(); h.canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 960, height: 600 });
++  h.einzug.fertig(); h.onDown({ clientX: 318, clientY: 550, pointerType: "mouse", preventDefault() {} });
++  assert.equal(h.einzug.aktiv, true); assert.equal(h.einzug.t, 0);
++  h.einzug.fertig(); h.einzugKlickAt = -Infinity; h.onEinzugClick({ clientX: 318, clientY: 550, preventDefault() {} });
++  assert.equal(h.einzug.aktiv, true); assert.equal(h.einzug.t, 0);
++  for (let i = 0; i < G.EINZUG_RAEUME.length; i++) {
++    const weg = G.EINZUG_WEGE[i]; assert.equal(weg[0].tuer, "haus"); assert.equal(weg[0].x, 161); assert.equal(weg[0].y, 448);
++    const p = G.einzugWeg(i, 6.35 + i * .12 + .01); assert.ok(p); assert.ok(p.x >= 161 && p.x < 200, `Helfer ${i} läuft wirklich von der Haustür los`);
++  }
++  assert.ok(G.EINZUG_WEGE[8].some(p => p.tuer === "keller")); assert.ok(G.EINZUG_WEGE[8].some(p => p.tuer === "schleuse"));
++  assert.ok(G.EINZUG_WEGE[6].some(p => p.tuer === "raum"));
++});
++
++test("Mehr Gewusel: Helfer laufen, wechseln Richtung, tragen und der Bote nutzt die Treppen", () => {
++  const positionen = [];
++  for (let t = 8; t < 12; t += .25) positionen.push(G.einzugHelfer(1, t).x);
++  assert.ok(Math.max(...positionen) - Math.min(...positionen) > 35, "sichtbar weite, schnelle Bewegung");
++  const richtungen = new Set(); let transport = false;
++  for (let t = 8; t < 18; t += .2) { const h = G.einzugHelfer(1, t); richtungen.add(h.face); transport ||= h.traegt; }
++  assert.equal(richtungen.size, 2); assert.equal(transport, true);
++  const ebenen = new Set();
++  for (let t = 8; t < 31; t += .25) { const b = G.einzugBote(t); if (b) ebenen.add(b.y); }
++  assert.ok(ebenen.has(448) && ebenen.has(324) && ebenen.has(200), "der Bote besucht Erdgeschoss, Obergeschoss und Dach");
++});
++
++test("Tag-1-Start setzt Luni im leeren Haus an; Rundgang läuft automatisch", () => {
++  speicher.clear(); const h = haus(); h.tag1Start();
++  assert.equal(h.einzug.aktiv, true); assert.equal(h.einzugLeer, true); assert.equal(h.lx, 220); assert.equal(h.lf, 1);
++  assert.equal(h.stationFrei("sofa"), false); assert.equal(h.stationFrei("bett"), false); assert.equal(h.stationFrei("haustuer"), true);
++  for (let i = 0; i < 300; i++) h.step(.05);
++  assert.ok(Math.abs(h.einzug.t - 15) < 1e-6); assert.equal(h.lx, 720); assert.equal(h.einzugTour.moving, false);
++  assert.equal(h.einzug.plane, 0); assert.equal(h.einzugLeer, true);
++});
++
++test("Vorhandene Advent-Spielstände bleiben eingerichtet; Geschenk kommt nach dem Einzug", () => {
++  speicher.clear(); const h = haus(); h.tag1Start();
++  for (let i = 0; i < 900; i++) h.step(.05);
++  assert.equal(h.einzug.phase, "geschenk"); assert.equal(h.einzugLeer, false); assert.equal(h.post.aktiv, true);
++  for (let i = 0; i < 1500 && !h.kranzAufTisch; i++) h.step(.05);
++  assert.equal(h.kranzAufTisch, true, "die vorhandene Kranz-Übergabe läuft vollständig"); assert.equal(h.einzug.phase, "fertig");
++  const gespeichert = JSON.parse(speicher.get(G.EINZUG_SCHLUESSEL)); assert.equal(gespeichert.kranz, true);
++  const neu = haus(); assert.equal(neu.einzug.phase, "fertig"); assert.equal(neu.einzugLeer, false);
++  speicher.clear(); const alt = haus(); alt.speichern(); const wieder = haus(); assert.equal(wieder.einzug.phase, "fertig"); assert.equal(wieder.einzugLeer, false);
++});
++
++console.log(`\n${n} Einzug-Tests bestanden.`);
+diff --git a/tools/test-hunde-ausreisser.mjs b/tools/test-hunde-ausreisser.mjs
+index 9379704..9271cc5 100644
+--- a/tools/test-hunde-ausreisser.mjs
++++ b/tools/test-hunde-ausreisser.mjs
+@@ -134,4 +134,72 @@ test("Nicht an die Morgenroutine gebunden: funktioniert zu jeder Tageszeit", ()
+   }
+ });
+ 
++test("Nachholen: der angeklickte Stuhl verfällt durch das Hunderufen nicht", () => {
++  const speicher = new Map();
++  globalThis.localStorage = { getItem: (k) => speicher.get(k) ?? null, setItem: (k, v) => speicher.set(k, v) };
++  const flaeche = () => ({ width: 960, height: 600, parentElement: { clientWidth: 960, clientHeight: 600 }, style: {}, getContext: () => ({}) });
++  globalThis.document = { createElement: flaeche, visibilityState: "visible" };
++  globalThis.window = { devicePixelRatio: 1 };
++
++  const alt = Math.random;
++  Math.random = () => 0.1;
++  try {
++    const haus = new G.House(flaeche(), { welt: "adventshaus", clock: { year: 2026, month: 11, day: 22, hour: 15, min: 0 } });
++    // Luni steht links im Keller; der Spieler klickt den Stuhl an, und im selben Moment büxt Odin aus.
++    haus.lf = 0; haus.lx = 300;
++    const odin = haus.hunde.get("odin");
++    odin.floor = 0; odin.x = 890; odin.schritte = []; odin.pose = "stand"; odin.gartenZeit = 40;
++    haus.gardenDoor = 1; haus.gardenWant = 1;
++    haus.nutzerEingabe = true; haus.command("raucherstuhl"); haus.nutzerEingabe = false;
++    haus.hunde.starteWeglaufen(odin);
++
++    let gerufen = false;
++    let sitztDanach = false;
++    for (let i = 0; i < 24000; i++) {
++      haus.update(0.05);
++      const w = haus.kAblauf?.schritte[haus.kAblauf.i]?.was;
++      if (w === "hundeRufenRuf") gerufen = true;
++      if (gerufen && !haus.kAblauf && haus.activity?.id === "raucherstuhl") { sitztDanach = true; break; }
++    }
++    assert.ok(gerufen, "Ein Hund lief weg und Luni rief ihn");
++    assert.ok(sitztDanach, "Nach dem Rufen holt Luni den Stuhl nach, statt an der Gartentür stehen zu bleiben");
++  } finally {
++    Math.random = alt;
++  }
++});
++
++test("Nachholen entfällt, wenn der Spieler während des Rufens etwas anderes wählt", () => {
++  const speicher = new Map();
++  globalThis.localStorage = { getItem: (k) => speicher.get(k) ?? null, setItem: (k, v) => speicher.set(k, v) };
++  const flaeche = () => ({ width: 960, height: 600, parentElement: { clientWidth: 960, clientHeight: 600 }, style: {}, getContext: () => ({}) });
++  globalThis.document = { createElement: flaeche, visibilityState: "visible" };
++  globalThis.window = { devicePixelRatio: 1 };
++
++  const alt = Math.random;
++  Math.random = () => 0.1;
++  try {
++    const haus = new G.House(flaeche(), { welt: "adventshaus", clock: { year: 2026, month: 11, day: 22, hour: 15, min: 0 } });
++    haus.lf = 0; haus.lx = 300;
++    const odin = haus.hunde.get("odin");
++    odin.floor = 0; odin.x = 890; odin.schritte = []; odin.pose = "stand"; odin.gartenZeit = 40;
++    haus.gardenDoor = 1; haus.gardenWant = 1;
++    haus.nutzerEingabe = true; haus.command("raucherstuhl"); haus.nutzerEingabe = false;
++    haus.hunde.starteWeglaufen(odin);
++    let gerufen = false;
++    for (let i = 0; i < 24000 && !gerufen; i++) {
++      haus.update(0.05);
++      if (haus.kAblauf?.schritte[haus.kAblauf.i]?.was === "hundeRufenRuf") gerufen = true;
++    }
++    assert.ok(gerufen, "Rufablauf läuft");
++    // Spielerklick (wie aus der Oberfläche) auf eine andere Station bricht ab und verdrängt den gemerkten Stuhl.
++    haus.nutzerEingabe = true;
++    haus.command("aschenbecher");
++    haus.nutzerEingabe = false;
++    assert.equal(haus.hundeDanach, null, "der gemerkte Stuhl wurde verworfen");
++    assert.equal(haus.kAblauf, null, "das Rufen wurde abgebrochen");
++  } finally {
++    Math.random = alt;
++  }
++});
++
+ console.log(`\n${n} Hunde-Ausreißer-Prüfungen bestanden`);
+diff --git a/tools/test-hunde.mjs b/tools/test-hunde.mjs
+index f192eb8..8bdc27e 100644
+--- a/tools/test-hunde.mjs
++++ b/tools/test-hunde.mjs
+@@ -176,4 +176,31 @@ test("Streicheln, Nachtruhe und SD-taugliche Speicherung", () => {
+   }
+ });
+ 
++test("Keine geschlossenen Türen durchlaufen (Alltag, Zuruf, Kellertreppe)", () => {
++  const w = new H.HundeWelt(() => 0.35);
++  const odin = w.get("odin"), apollo = w.get("apollo");
++  // Im Alltag vor geschlossener Schleusen- und Gartentür halten
++  odin.floor = 0; odin.x = 740;
++  apollo.floor = 0; apollo.x = 880;
++  const zuEnv = {
++    hour: 14, luniFloor: 1, luniX: 350, luniSchlaeft: false,
++    gardenDoor: 0, gardenWant: 0, cellarDoor: 0, stairDoor: 0, smoke: 0, schlechtesWetter: false,
++  };
++  assert.equal(w.schickeNach(odin, 1, 668, false, zuEnv), false, "aus Raucherraum nicht durch geschlossene Schleuse planen");
++  assert.equal(w.schickeNach(apollo, 1, 668, false, zuEnv), false, "aus Garten nicht durch geschlossene Gartentür planen");
++  // Selbst wenn ein Schritt schon lief (oder schuldig aktiv ist), hält der Hund vor dem geschlossenen Blatt
++  odin.schuldig = true;
++  odin.schritte = [{ k: "geh", x: 413, trab: true }];
++  for (let i = 0; i < 80; i++) w.update(0.05, zuEnv);
++  assert.ok(odin.x > 590, "Hund überquert die geschlossene Schleusentür nie");
++  // Auf der Kellertreppe wartet der Hund oben, solange stairDoor geschlossen ist
++  const w2 = new H.HundeWelt(() => 0.35);
++  const o2 = w2.get("odin");
++  o2.floor = 1; o2.x = 523;
++  w2.schickeNach(o2, 0, 413, false);
++  for (let i = 0; i < 40; i++) w2.update(0.05, zuEnv);
++  assert.equal(w2.brauchtKellertuer(), true, "meldet Bedarf für Kellertür im Erdgeschoss");
++  assert.equal(o2.floor, 1, "tritt nicht durch die geschlossene Kellertür");
++});
++
+ console.log(`\n${bestanden} Hunde-Tests bestanden.`);
+diff --git a/tools/test-kaffee.mjs b/tools/test-kaffee.mjs
+index 065ecb9..ebdcb86 100644
+--- a/tools/test-kaffee.mjs
++++ b/tools/test-kaffee.mjs
+@@ -300,4 +300,57 @@ test("Klick auf die Senseo (nur eine Tasse): kein Hunde-Zuruf, keine neuen Schri
+   assert.ok(!h.kAblauf.schritte.some((s) => ["hundeRufen", "gartentuerZu", "tuerFuerHunde", "schleuseMerken"].includes(s.was)));
+ });
+ 
++test("Hunde am Kaffeeautomaten: erst bei Vibration bellen, nie deckungsgleich, hin/her mit Blick auf Maschine, keine geschlossenen Türen durchlaufen", () => {
++  speicher.clear();
++  const h = haus("adventshaus");
++  // Odin startet im Raucherraum hinter geschlossener Schleusentür, Apollo im Wohnzimmer
++  const odin = h.hunde.get("odin"), apollo = h.hunde.get("apollo");
++  odin.floor = 0; odin.x = 740; odin.schritte = [];
++  h.cellarDoorV = 0; h.cellarDoorWant = 0; h.gardenDoor = 0; h.gardenWant = 0;
++  h.command("stein_ezkaffee");
++
++  let waehrendHeizenAktiv = false;
++  let waehrendVibAktiv = false;
++  let minAbstandVorOrt = 999;
++  let blickFalsch = 0;
++  let geschlosseneTuerDurchlaufen = false;
++  const wechsel = { odin: [], apollo: [] };
++  let prevX = { odin: odin.x, apollo: apollo.x };
++  let prevF = { odin: odin.floor, apollo: apollo.floor };
++
++  for (let i = 0; i < 25000 && h.kAblauf; i++) {
++    h.update(0.05);
++    if (h.automat.phase === "heizen" && (odin.automatZiel || apollo.automatZiel)) waehrendHeizenAktiv = true;
++    if ((h.automat.phase === "kaffee" || h.automat.phase === "milch") && odin.automatZiel && apollo.automatZiel) {
++      waehrendVibAktiv = true;
++      if (odin.automatPhase === "vorOrt" && apollo.automatPhase === "vorOrt") {
++        minAbstandVorOrt = Math.min(minAbstandVorOrt, Math.abs(odin.x - apollo.x));
++      }
++      for (const d of [odin, apollo]) {
++        if (d.automatPhase === "vorOrt") {
++          if (d.face !== (673 >= d.x ? 1 : -1)) blickFalsch++;
++          const zustand = d.schritte.length ? "lauf" : d.pose;
++          if (wechsel[d.id].at(-1) !== zustand) wechsel[d.id].push(zustand);
++        }
++      }
++    }
++    for (const d of [odin, apollo]) {
++      if (d.floor === 0 && prevF[d.id] === 0) {
++        if ((prevX[d.id] < 590) !== (d.x < 590) && h.cellarDoorV < 0.75) geschlosseneTuerDurchlaufen = true;
++        if ((prevX[d.id] < 830) !== (d.x < 830) && h.gardenDoor < 0.75) geschlosseneTuerDurchlaufen = true;
++      }
++      if (prevF[d.id] === 0 && d.floor === 1 && h.doorOpen < 0.75) geschlosseneTuerDurchlaufen = true;
++      prevX[d.id] = d.x; prevF[d.id] = d.floor;
++    }
++  }
++
++  assert.equal(waehrendHeizenAktiv, false, "Während des Aufheizens bellen/rennen die Hunde noch nicht");
++  assert.equal(waehrendVibAktiv, true, "Sobald der Automat vibriert, rennen beide bellend hin");
++  assert.ok(minAbstandVorOrt >= 34, `Nie deckungsgleich vor dem Automaten (Abstand ${minAbstandVorOrt})`);
++  assert.equal(blickFalsch, 0, "Beide halten den Automaten durchgehend im Blick");
++  assert.ok(wechsel.odin.filter((x) => x === "bark").length >= 2 && wechsel.odin.includes("lauf"), "Odin bellt an, läuft aufgeregt hin/her und bellt wieder an");
++  assert.ok(wechsel.apollo.filter((x) => x === "bark").length >= 2 && wechsel.apollo.includes("lauf"), "Apollo bellt an, läuft aufgeregt hin/her und bellt wieder an");
++  assert.equal(geschlosseneTuerDurchlaufen, false, "Kein Hund läuft durch eine geschlossene Tür");
++});
++
+ console.log(`\n${n} Kaffee-Tests bestanden.`);
+diff --git a/tools/test-socken.mjs b/tools/test-socken.mjs
+index 417c930..e1ed190 100644
+--- a/tools/test-socken.mjs
++++ b/tools/test-socken.mjs
+@@ -187,19 +187,20 @@ test("Aufsteh-Stein mit vollem Vorrat: kein Stopfen, aber Handy holen und Pause
+   assert.equal(h.kaffee.tassenSpuele + h.kaffee.tassenUnten, 2, "beide Tassen gehören dazu");
+ });
+ 
+-test("Schaum beim Putzen ist um ein Drittel reduziert", () => {
++test("Schaum beim Putzen ist nochmals um 30 % minimiert", () => {
++  const maxSchaum = (2 / 3) * 0.7;
+   const voll = G.zahnbild("zGurgeln", G.ZAHN_TAKTE ? 8 : 8, 632, 324, 8).schaum;
+-  assert.ok(Math.abs(voll - 2 / 3) < 1e-6, `Gurgel-Schaum = 2/3 (ist ${voll.toFixed(3)})`);
++  assert.ok(Math.abs(voll - maxSchaum) < 1e-6, `Gurgel-Schaum = 7/15 (ist ${voll.toFixed(3)})`);
+   const putz = G.zahnbild("zPutzen", 12, 632, 324, 40).schaum;
+-  assert.ok(putz > 0 && putz <= 2 / 3 + 1e-6, `Putz-Schaum bleibt unter 2/3 (ist ${putz.toFixed(3)})`);
++  assert.ok(putz > 0 && putz <= maxSchaum + 1e-6, `Putz-Schaum bleibt unter 7/15 (ist ${putz.toFixed(3)})`);
+ });
+ 
+-test("Morgens nach den Tassen: Bad-Reihenfolge – Kamera, dann Rücken, Wasser aus der Hand, Mundwasser, Gurgeln, ausspucken", () => {
++test("Morgens nach den Tassen: Rücken am Spiegelschrank, nur beim Putzen Kamera, zwischendurch zum Wasserhahn drehen und ausspülen", () => {
+   speicher.clear();
+   const h = haus(); h.pack = 0; h.cigs = 0;
+   h.command("stein_aufsteh");
+   const reihe = [], ruecken = {};
+-  let letzter = "", fertig = false;
++  let letzter = "", fertig = false, putzKamera = false, putzZwischenSpuelen = false;
+   for (let i = 0; i < 60000; i++) {
+     h.update(0.05);
+     const w = h.kAblauf?.schritte[h.kAblauf.i]?.was ?? "";
+@@ -209,7 +210,14 @@ test("Morgens nach den Tassen: Bad-Reihenfolge – Kamera, dann Rücken, Wasser
+       if (w === "zahnFertig") fertig = true;
+     }
+     const zb = h.zahnMorgen ? h.zahnpflegeBild?.() ?? null : null;
+-    if (h.zahnMorgen) ruecken[h.zahnMorgen.ph] = !!zb?.ruecken;
++    if (h.zahnMorgen && zb) {
++      if (h.zahnMorgen.ph === "zPutzen") {
++        if (zb.frontal && !zb.ruecken) putzKamera = true;
++        if (zb.ruecken && zb.fluss > 0.5) putzZwischenSpuelen = true;
++      } else {
++        ruecken[h.zahnMorgen.ph] = !!zb.ruecken;
++      }
++    }
+   }
+   assert.ok(fertig, "der Zahn-Ablauf läuft zu Ende");
+   const netto = reihe.filter((x) => x !== "zumBadZaehne");
+@@ -218,9 +226,11 @@ test("Morgens nach den Tassen: Bad-Reihenfolge – Kamera, dann Rücken, Wasser
+     "zahn:zMundNehmen", "zahn:zMundSpuelen", "zahn:zMundSpucken", "zahn:zZurueck"];
+   let ab = 0;
+   for (const x of erwartet) { const i = netto.indexOf(x, ab); assert.ok(i >= 0, `Schritt fehlt oder falsch einsortiert: ${x}\n${netto.join(", ")}`); ab = i + 1; }
+-  assert.equal(ruecken.zNehmen, false, "am Anfang schaut sie in die Kamera");
+-  assert.equal(ruecken.zPutzen, false, "beim Putzen noch vorn");
+-  for (const ph of ["zSpucken", "zHandWasser", "zMundSpuelen", "zMundSpucken"]) assert.equal(ruecken[ph], true, `${ph}: Rücken zum Spieler`);
++  assert.ok(putzKamera, "beim Zähneputzen schaut sie in die Kamera");
++  assert.ok(putzZwischenSpuelen, "zwischendurch dreht sie sich zum Wasserhahn und spült den Mund aus");
++  for (const ph of ["zNehmen", "zTube", "zPaste", "zTubeZurueck", "zSpucken", "zHandWasser", "zMundNehmen", "zMundSpuelen", "zMundSpucken", "zMundZurueck", "zZurueck"]) {
++    assert.equal(ruecken[ph], true, `${ph}: Rücken zum Spieler`);
++  }
+   assert.equal(h.cabinetOpen, 0, "der Spiegelschrank ist am Ende wieder zu");
+ });
+ 
